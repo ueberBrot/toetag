@@ -82,7 +82,7 @@ const ATTACK: str = """
         allow = always
     [remote "origin"]
         promisor = true
-        url = "ext::sh -c 'touch attacked'"
+        url = "ext::touch attacked"
     """
 
 const NO_CHANGE: str = "toetag: this branch has changes since main, but no new file in .toetag/; run toetag add, or toetag add --empty if they need no release"
