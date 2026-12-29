@@ -92,22 +92,27 @@ priv fn read_file(repo: Repo, name: str) -> Option<str> needs { std.sys.Fs } fai
 
 /// Makes all edits, or none of them if one fails.
 priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let done: u64 = 0
     try {
-        for edit in edits {
-            write_file(repo, edit.path, edit.new)?
-            done += 1
-        }
+        for edit in edits { write_file(repo, edit.path, edit.new)? }
     } catch {
         e => {
-            let lost: Vec<str> = []
-            for edit in edits[..done] {
-                try { write_file(repo, edit.path, edit.old)? } catch { std.sys.IoError { .. } => lost.push(edit.path.clone()) }
-            }
+            let lost = [edit.path.clone() for edit in edits if !restore(repo, edit)]
             if lost.is_empty() { fail e }
             fail Error { message: "$e; undoing the changes failed too, so restore these files with git: ${std.text.join(lost, ", ")}" }
         },
     }
+}
+
+/// Undoes `edit`, and returns whether the file is as before. An edit that failed can be in the file
+/// too, so this looks at the file and not at the error.
+priv fn restore(repo: Repo, edit: Edit) -> bool needs { std.sys.Fs } {
+    if is_old(repo, edit) { return true }
+    try { write_file(repo, edit.path, edit.old)? } catch { std.sys.IoError { .. } => return is_old(repo, edit) }
+    true
+}
+
+priv fn is_old(repo: Repo, edit: Edit) -> bool needs { std.sys.Fs } {
+    try { read_file(repo, edit.path)? == edit.old } catch { Error { .. } | std.sys.IoError { .. } => false }
 }
 
 /// Replaces the file `name` in one step, or deletes it if `text` is `.None`.

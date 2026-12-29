@@ -172,12 +172,15 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     let passes = "0 demo 0.0.1, no change waits for a release"
     put(s, ".toetag/old.md", EMPTY)?
     put(s, ".a", "text")?
+    put(s, ".gitignore", "ignored\n")?
     commit(s)?
     let passes_old = "$passes\n  empty  old.md"
     assert toetag(s, since)? == passes_old
 
-    // Files count before the commit and after it.
+    // Files count before the commit and after it, but ignored files never do.
     git_out(s, ["checkout", "--quiet", "-b", "work"])?
+    put(s, "ignored", "")?
+    assert toetag(s, since)? == passes_old
     put(s, "sub/ä.txt", "")?
     assert toetag(s, since)? == "1${passes_old[1..]}\n$NO_CHANGE"
     commit(s)?
@@ -293,16 +296,19 @@ priv fn verify_hostile(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     assert std.sys.Fs.list(std.path.join(s.dir, "../folder"))?.len() == 1
     std.sys.Fs.remove("${s.dir}/.toetag")?
 
-    // A folder that can't be changed stops the release at its last step.
+    // A folder without a permission stops the release. This does not hold for the root user.
     put(s, ".toetag/a.md", "---\ndemo: patch\n---\nx\n")?
     std.sys.Process.run(command_in(s, "", ["chmod", "775", "README.md"]))?
-    std.sys.Process.run(command_in(s, "", ["chmod", "555", ".toetag"]))?
-    let before = std.sys.Process.run(command_in(s, "", ["ls", "-lR"]))?.stdout
-    let commit = git_out(s, ["status", "--porcelain"])?
-    assert toetag(s, ["version"])?.ends_with("/.toetag/a.md: Permission denied")
-    assert git_out(s, ["status", "--porcelain"])? == commit
-    assert std.sys.Process.run(command_in(s, "", ["ls", "-lR"]))?.stdout == before
-    std.sys.Process.run(command_in(s, "", ["chmod", "755", ".toetag"]))?
+    commit(s)?
+    let is_root = std.sys.Process.run(command_in(s, "", ["id", "-u"]))?.stdout.trim() == "0"
+    for (mode, folder, file) in [("555", ".toetag", ".toetag/a.md"), ("333", ".", "package.blood")] {
+        if is_root { break }
+        std.sys.Process.run(command_in(s, "", ["chmod", mode.clone(), folder.clone()]))?
+        let answer = toetag(s, ["version"])?
+        std.sys.Process.run(command_in(s, "", ["chmod", "755", folder.clone()]))?
+        assert answer.ends_with("/$file: Permission denied")
+        assert git_out(s, ["status", "--porcelain"])? == ""
+    }
     assert toetag(s, ["version"])?.starts_with("0 ")
     assert std.sys.Fs.lstat("${s.dir}/README.md")?.mode & 511 == 509
 }

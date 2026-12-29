@@ -11,10 +11,10 @@ You need Blood 0.0.26 and Git. Take the tag from the [latest release](https://gi
 ```sh
 git clone --branch v<version> https://github.com/ueberBrot/toetag
 cd toetag
-blood build --release -o toetag
+blood build --release -o ~/.local/bin/toetag
 ```
 
-Then move the file `toetag` to a folder in your `PATH`. It is tested on macOS and Linux. Windows is untested.
+You can use any other folder in your `PATH`. `toetag` is tested on macOS and Linux. Windows is untested.
 
 `blood pkg add` does not work for `toetag`, because Blood cannot run a program from a dependency.
 
@@ -83,7 +83,7 @@ If a change needs no release, such as a fix in the tests, run `toetag add --empt
 
 Shows the changes in `.toetag/` and the next version. It also finds the errors that would stop `toetag version`.
 
-With `--since main`, it fails if your branch has changes since it left `main`, but adds no change file. Files that are not committed yet count too. A branch that changes the version is a release and needs no change file.
+With `--since main`, it fails if your branch changed other files since it left `main`, but adds no change file. Files that are not committed yet count too. A branch that changes the version is a release and needs no change file.
 
 ### `toetag version`
 
@@ -98,7 +98,7 @@ Then it deletes the change files. If something is wrong, it changes nothing.
 
 ### `toetag tag`
 
-Creates the tag `v<version>` on the current commit. It refuses if changes in `.toetag/` still wait for a release, if some files are not committed, or if the tag exists on another commit.
+Creates the tag `v<version>` on the current commit, or does nothing if it is already there. It refuses if changes in `.toetag/` still wait for a release, if some files are not committed, or if the tag exists on another commit.
 
 ### `toetag notes [VERSION]`
 

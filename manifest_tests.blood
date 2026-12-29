@@ -9,6 +9,7 @@ priv fn package_error(source: str) -> str {
 test "only the version of the package itself counts" {
     for source in [
         MANIFEST,
+        "\u{feff}$MANIFEST",
         "// version: \"9.9.9\"\n$MANIFEST",
         "Package { deps: [Dep { name: \"x\", version: \"9.9.9\" }], version :\n \"0.1.0\", name: \"demo\" }",
         "Package {\r\n\tversion: \"0.1.0\" // version: \"9.9.9\" }\r\n\tname: \"demo\"\r\n}",

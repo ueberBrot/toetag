@@ -99,7 +99,7 @@ test "a version that is too big says so" {
     assert plan_error(files) == "package.blood has the version 0.0.18446744073709551615, which is too big to raise"
 }
 
-/// Fails one time, at the change number `n` to a file.
+/// Fails one time, at the step number `n`. `write` can fail before and after it changes the file.
 priv layer FailOnce(n: u64): std.sys.Fs needs { std.sys.Fs } {
     let at: std.sync.Atomic<u64> = std.sync.Atomic.new(n)
     fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
@@ -117,6 +117,7 @@ priv layer FailOnce(n: u64): std.sys.Fs needs { std.sys.Fs } {
     fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
         count_down(at)?
         std.sys.Fs.write(path, bytes)?
+        count_down(at)?
     }
     fn remove(path: str) fails { std.sys.IoError } {
         count_down(at)?
@@ -142,8 +143,8 @@ test "a release that fails at any file changes nothing" {
             failures += 1
         }
     }
-    // Three changed files, a new file with three steps, and two deleted files.
-    assert failures == 8
+    // Three changed files with two steps, a new file with three, and two deleted files.
+    assert failures == 11
 }
 
 /// Refuses to delete `b.md` and to write `a.md`.
