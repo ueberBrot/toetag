@@ -38,9 +38,8 @@ priv fn is_change_file(name: str) -> bool {
 priv fn parse_change(file: str, source: str, package: str) -> Change fails { Error } {
     let path = ".toetag/$file"
     let text = unix_lines(source)
-    // Some editors on Windows put a byte order mark first.
     let start = line_end(text, 0)
-    if (text[..start].strip_prefix("\u{feff}") ?? text[..start].clone()).trim_end() != "---" {
+    if text[text_start(text)..start].trim_end_view() != "---" {
         fail Error { message: "$path does not start with a line ---; add ---, \"$package\": patch and --- above the text" }
     }
     let (end, rest) = loop (at: u64 = start) {
@@ -110,6 +109,9 @@ priv fn clean(text: str) -> str {
 
 /// `text` with `\n` line endings. In Markdown, a `\r` on its own ends a line too.
 priv fn unix_lines(text: str) -> str { text.replace("\r\n", "\n").replace("\r", "\n") }
+
+/// Where the text starts. Some editors on Windows put a byte order mark first.
+priv fn text_start(source: str) -> u64 { if source.starts_with("\u{feff}") { 3 } else { 0 } }
 
 /// Where the line at `from` ends, after its `\n`.
 priv fn line_end(text: str, from: u64) -> u64 {

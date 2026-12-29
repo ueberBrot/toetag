@@ -14,7 +14,7 @@ priv fn git_text(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fail
     git_find(dir, args)? ?? fail Error { message: "git ${args[0]} failed" }
 }
 
-/// The output of a `git` command that ends with code 1 if it finds nothing.
+/// The output of a `git` command that ends with code 1, or without a message, if it finds nothing.
 priv fn git_find(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } fails { Error, std.sys.IoError } {
     let out = git(dir, args)?
     match out.status {
@@ -22,6 +22,7 @@ priv fn git_find(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Proces
         .Code(1) => .None,
         _ => {
             let lines = [line.trim() for line in out.stderr.lines() if !line.trim_view().is_empty()]
+            if lines.is_empty() { return .None }
             fail Error { message: "git ${args[0]} failed: ${std.text.join(lines, " ")}" }
         },
     }
@@ -45,8 +46,8 @@ priv fn check_since(repo: Repo, package: Package, since: str)
     fails { Error, std.sys.IoError }
 {
     let root = git_root(repo)?
-    // Git would read `-x` as an option, and `^x` as all commits that are not in `x`.
-    let found = if since.starts_with("-") || since.starts_with("^") { Option<str>.None } else { commit_of(root, since)? }
+    // Git would read `^x` as all commits that are not in `x`.
+    let found = if since.starts_with("^") { Option<str>.None } else { commit_of(root, since)? }
     let .Some(tip) = found else {
         fail Error { message: "git does not know \"$since\"; use a branch, tag or commit that this clone has, such as origin/main" }
     }
@@ -54,15 +55,19 @@ priv fn check_since(repo: Repo, package: Package, since: str)
         fail Error { message: "git finds no common commit with $since; fetch the full history (in GitHub Actions, set fetch-depth: 0)" }
     }
     let base = merge.trim()
-    let changed = git_text(root, ["diff", "--name-status", "--find-renames=100%", "-z", base.clone(), "--"])?
+    // Without renames, a renamed change file counts as new. With them, so would not a new file that
+    // has the text of a deleted one, and all files of `toetag add --empty` have the same text.
+    let changed = git_text(root, ["diff", "--name-status", "--no-renames", "-z", base.clone(), "--"])?
     let untracked = git_text(root, ["ls-files", "--others", "--exclude-standard", "-z"])?
     if !lacks_change(changed, untracked, std.path.relative(root, std.path.join(repo.dir, ".toetag"))) { return }
     // Not in the folder of the package: Git would use a repo that a stranger committed there, and
     // the settings of a repo can run commands.
     let manifest = std.path.relative(root, std.path.join(repo.dir, "package.blood"))
     let old = git(root, ["cat-file", "blob", "$base:$manifest"])?
-    if old.status == .Code(0) && (try parse_package(old.stdout)).ok() is .Some(before) && before.version != package.version {
-        return
+    if old.status == .Code(0) {
+        // The old version can be one that `toetag` does not support.
+        let before = entries(old.stdout, "Package")
+        if before.is_empty() || before[0].version != package.version.to_str() { return }
     }
     fail Error {
         message: "this branch has changes since $since, but no new file in .toetag/; run toetag add, or toetag add --empty if they need no release"
@@ -71,18 +76,11 @@ priv fn check_since(repo: Repo, package: Package, since: str)
 
 /// Whether there are changes outside of `folder`, but no new change file in it.
 ///
-/// `changed` is the output of `git diff --name-status --find-renames -z`, and `untracked` that of
-/// `git ls-files -z`.
+/// `changed` is the output of `git diff --name-status -z`, and `untracked` that of `git ls-files -z`.
 priv fn lacks_change(changed: str, untracked: str, folder: str) -> bool {
     let files: Vec<(bool, str)> = [(true, path.clone()) for path in untracked.split("\0") if !path.is_empty()]
     let fields = changed.split("\0")
-    let i: u64 = 0
-    // Each file is its status and its path, and a renamed one has the old path in between.
-    while i + 1 < fields.len() {
-        if fields[i].starts_with("R") { i += 1 }
-        files.push((fields[i] == "A", fields[i + 1].clone()))
-        i += 2
-    }
+    for i in 0..fields.len() / 2 { files.push((fields[2 * i] == "A", fields[2 * i + 1].clone())) }
     let outside = false
     for (is_new, path) in files {
         if (try path.strip_prefix("$folder/")).ok() is .Some(name) {

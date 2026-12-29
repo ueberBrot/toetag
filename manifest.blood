@@ -63,8 +63,7 @@ priv fn tokens_of(source: str) -> Vec<Token> {
     let lexer = syntax.start("blood")
     let spans: Vec<syntax.Span> = []
     let tokens: Vec<Token> = []
-    // Some editors on Windows put a byte order mark first.
-    let from: u64 = if source.starts_with("\u{feff}") { 3 } else { 0 }
+    let from = text_start(source)
     while from < source.len() {
         let next = line_end(source, from)
         let line: view str = source[from..next]

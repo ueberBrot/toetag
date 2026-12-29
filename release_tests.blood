@@ -70,9 +70,9 @@ test "a release changes the version in all files" {
 }
 
 test "a release needs only package.blood and a change" {
-    let plan = plan(Files { manifest: "Package { name: \"x.y-z\", version: \"0.0.0\" }", changes: [("a.md", "---\nx.y-z: patch\n---\nFirst.")] })?
+    let plan = plan(Files { manifest: "Package { name: \"x.y-z\", version: \"0.0.10\" }", changes: [("a.md", "---\nx.y-z: patch\n---\nFirst.")] })?
     assert [edit.new.clone() for edit in plan.edits] == [
-        .Some("# x.y-z\n\n## 0.0.1\n\n### Patch Changes\n\n- First.\n"), .None, .Some("Package { name: \"x.y-z\", version: \"0.0.1\" }"),
+        .Some("# x.y-z\n\n## 0.0.11\n\n### Patch Changes\n\n- First.\n"), .None, .Some("Package { name: \"x.y-z\", version: \"0.0.11\" }"),
     ]
 }
 
@@ -148,16 +148,17 @@ test "a release that fails at any file changes nothing" {
 }
 
 test "a release that stops halfway is not released again" {
-    let files = Files { lock: .None, readme: .None, ..demo_files([("a.md", PATCH), ("b.md", MINOR)]) }
-    let count = plan(files)?.edits.len()
-    for done in 1..count {
-        provide { std.sys.MemFs } {
-            write_demo(files)?
-            let repo = find_repo("/repo")?
-            for edit in plan(files)?.edits[..done] { write_file(repo, edit.path, edit.new)? }
-            let after = read_files(repo)?
-            if after.changes.is_empty() { assert plan(after)?.next is .None }
-            else { assert plan_error(after).starts_with("CHANGELOG.md already has a section for 0.") }
+    let orders: Vec<Vec<(str, str)>> = [[("a.md", PATCH), ("b.md", MINOR)], [("a.md", MINOR), ("b.md", PATCH)]]
+    for changes in orders {
+        let files = Files { lock: .None, readme: .None, ..demo_files(changes) }
+        let count = plan(files)?.edits.len()
+        for done in 1..count {
+            provide { std.sys.MemFs } {
+                write_demo(files)?
+                let repo = find_repo("/repo")?
+                for edit in plan(files)?.edits[..done] { write_file(repo, edit.path, edit.new)? }
+                assert plan_error(read_files(repo)?).starts_with("CHANGELOG.md has 0.1.0, but package.blood has 0.0.1; if toetag version was stopped,")
+            }
         }
     }
 }
@@ -199,7 +200,7 @@ test "an add that fails leaves no file" {
 test "a release that the checks refuse changes nothing" {
     let bad: Vec<(Files, str)> = [
         (demo_files([("a.md", PATCH), ("b.md", "no")]), ".toetag/b.md does not start with a line ---; add ---, \"demo\": patch and --- above the text"),
-        (Files { changelog: .Some("## 0.0.2"), ..demo_files([("a.md", PATCH)]) }, "CHANGELOG.md already has a section for 0.0.2; if toetag version was stopped, restore the files with git, or else correct the version in package.blood"),
+        (Files { changelog: .Some("## 0.0.2"), ..demo_files([("a.md", PATCH)]) }, "CHANGELOG.md has 0.0.2, but package.blood has 0.0.1; if toetag version was stopped, restore the files with git, or else make them equal"),
         (Files { readme: .Some("github:me/demo@v9.0.0"), ..demo_files([("a.md", PATCH)]) }, "README.md installs v9.0.0 in line 1, but package.blood has 0.0.1; make them equal"),
         (Files { manifest: "Package { name: \"demo\", version: \"0.0.1-a\" }", ..demo_files([("a.md", PATCH)]) }, "package.blood has the version 0.0.1-a; toetag supports only versions such as 1.2.3"),
     ]

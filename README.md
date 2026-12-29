@@ -94,7 +94,7 @@ Uses the biggest bump of all change files. A minor bump turns `0.0.1` into `0.1.
 - `README.md`, only the version in `github:<owner>/<package>@v<version>`
 - `CHANGELOG.md`, with a new section at the top
 
-Then it deletes the change files. If something is wrong, it changes nothing.
+It also deletes the change files. If something is wrong, it changes nothing. If you stop it halfway, the next run tells you to restore the files with Git.
 
 ### `toetag tag`
 
@@ -128,6 +128,7 @@ Check that each pull request has a change file:
 Use the changelog as the text of a GitHub release, in a workflow that runs when you push a tag. The job needs the permission `contents: write`:
 
 ```yaml
+- uses: actions/checkout@v7
 - run: toetag notes "$GITHUB_REF_NAME" > notes.md
 - run: gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file notes.md
   env:

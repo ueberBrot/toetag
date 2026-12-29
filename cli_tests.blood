@@ -185,10 +185,6 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     assert toetag(s, since)? == "1${passes_old[1..]}\n$NO_CHANGE"
     commit(s)?
     assert toetag(s, since)?.ends_with(NO_CHANGE)
-    // A change file that is only renamed is no new change.
-    git_out(s, ["mv", ".toetag/old.md", ".toetag/a.md"])?
-    assert toetag(s, since)?.ends_with(NO_CHANGE)
-    git_out(s, ["mv", ".toetag/a.md", ".toetag/old.md"])?
     // Neither a changed file nor another new file in `.toetag/` is a new change.
     put(s, ".toetag/old.md", "---\n---\n\nx\n")?
     put(s, ".toetag/README.md", "")?
@@ -198,6 +194,9 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     assert toetag_in(s, "sub", since)?.starts_with("0 ")
     commit(s)?
     assert toetag_in(s, "sub", since)?.starts_with("0 ")
+    // The deleted file has the same text as the new one.
+    git_out(s, ["rm", "--quiet", ".toetag/old.md"])?
+    assert toetag(s, since)?.starts_with("0 ")
     git_out(s, ["mv", ".a", ".b"])?
     assert toetag(s, since)?.starts_with("0 ")
     commit(s)?
@@ -221,11 +220,14 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     git_out(s, ["checkout", "--quiet", "idle"])?
     assert toetag(s, since)? == passes_old
 
-    for name in ["nope", "", "--output=x", "^main", "HEAD:README.md"] {
+    for name in ["nope", "", "--after=2026-01-01", "^main", "main@{99}", "HEAD:README.md"] {
         assert toetag(s, ["status", "--since=$name"])?
             .ends_with("toetag: git does not know \"$name\"; use a branch, tag or commit that this clone has, such as origin/main")
     }
-    assert !std.sys.Fs.exists("${s.dir}/x")?
+    put(s, "package.blood", "Package { name: \"demo\", version: \"0.0.1-rc.1\" }")?
+    commit(s)?
+    put(s, "package.blood", "Package { name: \"demo\", version: \"0.0.1\" }")?
+    assert toetag(s, ["status", "--since", "HEAD"])?.starts_with("0 ")
     git_out(s, ["checkout", "--quiet", "--orphan", "other"])?
     commit(s)?
     assert toetag(s, since)?

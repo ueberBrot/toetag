@@ -18,7 +18,7 @@ priv fn sections(source: str) -> Vec<Section> {
                 .Item { position: .First { .. }, .. } => { depth += 1 },
                 .EndList { count, .. } => { depth -= count },
                 .Heading { level, text } if depth == 0 && level <= 2 => {
-                    let start = line_start(source, span.start)
+                    let start = std.num.max(line_start(source, span.start), text_start(source))
                     if open { found[found.len() - 1].end = start }
                     open = level == 2
                     if open {
@@ -45,6 +45,17 @@ priv fn section_text(source: str, version: str) -> Option<str> {
         if section.title == version { return .Some(clean(source[section.body..section.end])) }
     }
     .None
+}
+
+/// Fails if the first section is not a version, or a newer one than `package.blood` has.
+priv fn check_newest(source: str, version: semver.Version) fails { Error } {
+    let .Some(first) = (try sections(source).get(0)).ok() else { return }
+    let newest = try { semver.Version.parse(first.title)? } catch {
+        _ => fail Error { message: "CHANGELOG.md has the heading ${first.title}, which is not a version; toetag needs headings such as ## 0.0.1" },
+    }
+    if newest > version {
+        fail Error { message: "CHANGELOG.md has $newest, but package.blood has $version; if toetag version was stopped, restore the files with git, or else make them equal" }
+    }
 }
 
 /// The text of a section: the changes, the biggest bump first.
@@ -80,18 +91,14 @@ priv fn list_item(text: str) -> str {
 priv fn add_section(source: Option<str>, package: str, version: str, text: str) -> str fails { Error } {
     let old = source ?? ""
     if section_text(old, version).is_some() {
-        fail Error { message: "CHANGELOG.md already has a section for $version; if toetag version was stopped, restore the files with git, or else correct the version in package.blood" }
-    }
-    let first = (try sections(old).get(0)).ok()
-    if first is .Some(s) && (try semver.Version.parse(s.title)).is_err() {
-        fail Error { message: "CHANGELOG.md has the heading ${s.title}, which is not a version; toetag needs headings such as ## 0.0.1" }
+        fail Error { message: "CHANGELOG.md already has a section for $version; delete it, or correct the version in package.blood" }
     }
     let section = "## $version\n\n$text\n"
     if old.trim_view().is_empty() { return "# $package\n\n$section" }
     if old.contains("\r\n") { section = section.replace("\n", "\r\n") }
     let newline = if old.contains("\r\n") { "\r\n" } else { "\n" }
-    let out = if first is .Some(s) {
-        "${old[..s.start]}$section$newline${old[s.start..]}"
+    let out = if sections(old).get_view(0) is .Some(first) {
+        "${old[..first.start]}$section$newline${old[first.start..]}"
     } else {
         "${old.trim_end_view()}$newline$newline$section"
     }

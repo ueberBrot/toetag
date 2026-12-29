@@ -41,8 +41,9 @@ priv fn plan(files: Files) -> Plan fails { Error } {
             _ => fail Error { message: "package.blood has the version ${package.version}, which is too big to raise" },
         }
     } else { package.version.clone() }
-    // This order matters if the user stops `toetag version`: the changelog tells the next run about
-    // it, until `package.blood` changes as the last file. So no change is released twice.
+    // The changelog changes first and `package.blood` last. If the user stops `toetag version`, the
+    // next run finds that they disagree, and releases no change twice.
+    if files.changelog is .Some(text) { check_newest(text, package.version)? }
     let edits: Vec<Edit> = []
     if bump.is_some() {
         let changelog = add_section(files.changelog, package.name, next.to_str(), render_changes(changes))?
