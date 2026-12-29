@@ -1,0 +1,124 @@
+namespace toetag
+
+const MANIFEST: str = "Package {\n    name: \"demo\" // the \"name\"\n    version: \"0.1.0\"\n    deps: [Dep { name: \"x\", version: \"0.1.0\" }]\n}\n"
+
+priv fn package_error(source: str) -> str {
+    try { "no error: ${parse_package(source)?.name}" } catch { e => e.message }
+}
+
+test "only the version of the package itself counts" {
+    for source in [
+        MANIFEST,
+        "// version: \"9.9.9\"\n$MANIFEST",
+        "Package { deps: [Dep { name: \"x\", version: \"9.9.9\" }], version :\n \"0.1.0\", name: \"demo\" }",
+        "Package {\r\n\tversion: \"0.1.0\" // version: \"9.9.9\" }\r\n\tname: \"demo\"\r\n}",
+        "Package { name: \"demo\", note: \"version: }\", version: \"0.1.0\" }",
+        "Package { note: \"\"\"\n  version: \"9.9.9\"\nversion: 1\n  \"\"\" name: \"demo\" version: \"0.1.0\" }",
+        "Package{name:\"demo\",version:\"0.1.0\",windows:Windows{version:\"9.9.9\"}}",
+    ] {
+        let package = parse_package(source)?
+        assert package.name == "demo" && package.version == semver.Version.new(0, 1, 0)
+        assert source[package.at..].starts_with("0.1.0\"")
+    }
+}
+
+test "a package without a usable version says what to do" {
+    let missing = "package.blood has no name and version; add name: \"my_package\" and version: \"0.0.0\""
+    for source in [
+        "", "Package", "Package {}", "Package { name: \"demo\" }", "Package { version: \"0.1.0\" }", "Package { name: \"demo\", version: 1 }",
+        "Package { name: \"demo\", version: r\"0.1.0\" }", "Package { name: \"demo\", version: \"0.1.$$x\" }",
+        "Package { name: \"demo\", version: \"0\\u{2e}1.0\" }", "Package { name: \"demo\", version: \"\"\"\n0.1.0\n\"\"\" }",
+        "Dep { name: \"demo\", version: \"0.1.0\" }", "Package { name: \"demo\", version:",
+    ] {
+        assert package_error(source) == missing
+    }
+    for version in ["", "1", "1.0", "v1.0.0", "01.0.0"] {
+        assert package_error("Package { name: \"demo\", version: \"$version\" }")
+            .starts_with("package.blood has the version \"$version\", which is not valid: ")
+    }
+    for version in ["1.0.0-rc.1", "1.0.0+5"] {
+        assert package_error("Package { name: \"demo\", version: \"$version\" }")
+            == "package.blood has the version $version; toetag supports only versions such as 1.2.3"
+    }
+}
+
+/// A manifest of random parts, with the byte where its version starts.
+priv fn draw_manifest(mut t: std.Tape) -> (str, u64) {
+    let noise = [
+        " ", "\n", "\r\n", "\t", ",", "// version: \"8.8.8\"\n", "// }\n", "caps: [.Fs]\n", "deps: [Dep { name: \"x\", version: \"0.1.0\" }]\n",
+        "note: \"name: { version\"\n", "note: \"é🎉 \\\" }\"\n", "grants: [Grant { via: [\"a\", \"b\"] }] ", "w: Windows { version: \"0.1.0\" }\n",
+    ]
+    let out = if t.bool() { "// Package { version: \"7.7.7\" }\n" } else { "" }
+    out.push("Package {")
+    let name = "name: \"demo\"\n"
+    let first = t.bool()
+    if first { out.push(name) }
+    for _ in 0..t.pick(5) { out.push(noise[t.pick(noise.len())]) }
+    out.push([" version: \"", "\nversion :\t\"", ",version:\n\n\""][t.pick(3)])
+    let at = out.len()
+    out.push("0.1.0\"\n")
+    for _ in 0..t.pick(5) { out.push(noise[t.pick(noise.len())]) }
+    if !first { out.push(name) }
+    out.push("}\n")
+    (out, at)
+}
+
+test "a new version changes no other byte" {
+    verify.property(seed: 3, trials: 3000) { mut t =>
+        let (source, at) = draw_manifest(mut t)
+        let next = semver.Version.new(t.pick(200), t.pick(200), t.pick(200)).to_str()
+        let package = try { parse_package(source)? } catch { Error { .. } => return false }
+        let out = splice(source, package.at, 5, next)
+        package.at == at && out == "${source[..at]}$next${source[at + 5..]}" && (try parse_package(out)).ok().is_some()
+    }
+}
+
+test "no input makes the scan trap" {
+    verify.property(seed: 4, trials: 3000) { mut t =>
+        let (source, _) = draw_manifest(mut t)
+        let from = source.floor_char_boundary(t.pick(source.len()))
+        let cut = "${source[..from]}${t.utf8(6)}${source[from..]}"
+        for entry in entries(cut, "Package") {
+            if !cut[entry.at..].starts_with(entry.version) { return false }
+        }
+        true
+    }
+}
+
+priv fn demo() -> Package { Package { name: "demo", version: semver.Version.new(0, 1, 0), at: 0 } }
+
+test "the lock changes only in the entry of the package itself" {
+    let lock = "Lock {\n  deps: [\n    LockedDep {\n      name: \"demo\"\n      version: \"0.1.0\"\n      deps: [\"verify\"]\n    }\n    LockedDep {\n      name: \"verify\"\n      version: \"0.1.0\"\n    }\n  ]\n}\n"
+    let next = semver.Version.new(0, 10, 0)
+    assert set_lock_version(lock, demo(), next)? == lock.replace("\"demo\"\n      version: \"0.1.0\"", "\"demo\"\n      version: \"0.10.0\"")
+    let others = lock.replace("\"demo\"", "\"demo.x\"")
+    assert set_lock_version(others, demo(), next)? == others
+    assert set_lock_version("", demo(), next)? == ""
+    let message = try { set_lock_version(lock.replace("0.1.0", "0.0.9"), demo(), next)? } catch { e => e.message }
+    assert message == "package.lock has demo 0.0.9, but package.blood has 0.1.0; make them equal"
+}
+
+priv fn readme(text: str) -> str {
+    try { set_readme_version(text, demo(), semver.Version.new(0, 1, 10))? } catch { e => e.message }
+}
+
+test "the readme changes only in the install lines of the package" {
+    for (old, new) in [
+        ("blood pkg add github:me/demo@v0.1.0\n", "blood pkg add github:me/demo@v0.1.10\n"),
+        ("`github:me/demo@v0.1.0`. See github:a-b/demo@v0.1.0.", "`github:me/demo@v0.1.10`. See github:a-b/demo@v0.1.10."),
+        ("github:me/demo@v0.1.0 or github:me/demo@v0.0.9", "github:me/demo@v0.1.10 or github:me/demo@v0.0.9"),
+        ("github:me/demo@v0.0.9 and é github:me/demo@v0.1.0", "github:me/demo@v0.0.9 and é github:me/demo@v0.1.10"),
+    ] {
+        assert readme(old) == new
+    }
+    for text in [
+        "", "demo v0.1.0", "github:me/other@v0.1.0", "github:me/my-demo@v0.1.0", "github:me/demo.x@v0.1.0", "github:/demo@v0.1.0", "/demo@v0.1.0",
+        "gitlab:me/demo@v0.1.0", "github:me/demo@v<version>", "github:me/demo@v", "github:me/demo@0.1.0", "github:me/x/demo@v0.1.0",
+        "é/demo@v0.1.0",
+    ] {
+        assert readme(text) == text
+    }
+    for version in ["0.1.1", "0.1.0-rc.1", "0.1.0+1", "10.1.0"] {
+        assert readme("# demo\n\ngithub:me/demo@v$version\n") == "README.md installs v$version in line 3, but package.blood has 0.1.0; make them equal"
+    }
+}

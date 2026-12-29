@@ -1,0 +1,95 @@
+/// Writes and reads the sections of `CHANGELOG.md`.
+namespace toetag
+
+/// A `## ` section of the changelog: `source[start..body]` is its heading, `source[body..end]` the rest.
+priv struct Section { title: str, start: u64, body: u64, end: u64 }
+
+/// The sections of `source`. Headings in lists, quotes and code blocks do not start a section.
+priv fn sections(source: str) -> Vec<Section> {
+    let found: Vec<Section> = []
+    let open = false
+    let depth: u64 = 0
+    md.parse_events(source, .Gfm) { batch, mut _inlines =>
+        for i in 0..batch.events.len() {
+            let span = batch.sources[i]
+            match batch.events[i] {
+                .Quote { count } => { depth += count },
+                .EndQuote { count } => { depth -= count },
+                .Item { position: .First { .. }, .. } => { depth += 1 },
+                .EndList { count, .. } => { depth -= count },
+                .Heading { level, text } if depth == 0 && level <= 2 => {
+                    let start = line_start(source, span.start)
+                    if open { found[found.len() - 1].end = start }
+                    open = level == 2
+                    if open {
+                        found.push(Section {
+                            title: std.text.from_utf8_lossy(text.slice(batch.text)).trim(),
+                            start,
+                            body: span.end,
+                            end: source.len(),
+                        })
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    found
+}
+
+priv fn line_start(text: str, at: u64) -> u64 { text.rskip_bytes(at, { b => b != '\n' && b != '\r' }) }
+
+/// The text below the heading `## <version>`, or `.None` if there is no such section.
+priv fn section_text(source: str, version: str) -> Option<str> {
+    for section in sections(source) {
+        if section.title == version { return .Some(clean(source[section.body..section.end])) }
+    }
+    .None
+}
+
+/// The text of a section: the changes, the biggest bump first.
+priv fn render_changes(changes: [Change]) -> str {
+    let out = ""
+    // One blank line between the changes if one of them has more than one line.
+    let gap = if changes.any({ c => c.text.contains("\n") }) { "\n\n" } else { "\n" }
+    let kinds: [(Bump, str); 3] = [(.Major, "Major"), (.Minor, "Minor"), (.Patch, "Patch")]
+    for (bump, title) in kinds {
+        let items = [list_item(c.text) for c in changes if c.bump == .Some(bump)]
+        if items.is_empty() { continue }
+        if !out.is_empty() { out.push("\n\n") }
+        out.push("### $title Changes\n\n")
+        out.push(std.text.join(items, gap))
+    }
+    out
+}
+
+/// `text` as one item of a Markdown list.
+priv fn list_item(text: str) -> str {
+    // After `- `, these characters would change what the first line means: `- ---` is a rule.
+    let out = if text.starts_with(" ") || text.starts_with("\t") || text.starts_with("-") { "-\n  " } else { "- " }
+    let lines = text.split_views("\n")
+    out.push(lines[0])
+    for line in lines[1..] { out.push(if line.is_empty() { "\n" } else { "\n  $line" }) }
+    out
+}
+
+/// `CHANGELOG.md` with a new section above the others. `source` is `.None` if there is no file yet.
+priv fn add_section(source: Option<str>, package: str, version: str, text: str) -> str fails { Error } {
+    let old = source ?? ""
+    if section_text(old, version).is_some() {
+        fail Error { message: "CHANGELOG.md already has a section for $version; delete it, or correct the version in package.blood" }
+    }
+    let section = "## $version\n\n$text\n"
+    if old.trim_view().is_empty() { return "# $package\n\n$section" }
+    if old.contains("\r\n") { section = section.replace("\n", "\r\n") }
+    let newline = if old.contains("\r\n") { "\r\n" } else { "\n" }
+    let out = if sections(old).get_view(0) is .Some(first) {
+        "${old[..first.start]}$section$newline${old[first.start..]}"
+    } else {
+        "${old.trim_end_view()}$newline$newline$section"
+    }
+    if (section_text(out, version) ?? "") != text {
+        fail Error { message: "CHANGELOG.md has a code block or an HTML comment that does not end; close it" }
+    }
+    out
+}

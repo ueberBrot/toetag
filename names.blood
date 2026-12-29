@@ -1,0 +1,43 @@
+/// Readable names for change files, such as `calm-otter-sings`.
+namespace toetag
+
+const ADJECTIVES: [str; 64] = [
+    "amber", "ancient", "bold", "brave", "brief", "bright", "brisk", "calm",
+    "clever", "cold", "cosy", "crisp", "curly", "deep", "dusty", "eager",
+    "early", "fair", "fancy", "fast", "fresh", "gentle", "giant", "glad",
+    "golden", "grand", "green", "happy", "hidden", "honest", "icy", "jolly",
+    "keen", "kind", "late", "light", "lively", "lucky", "mellow", "mild",
+    "misty", "neat", "noble", "odd", "patient", "plain", "polite", "proud",
+    "quick", "quiet", "rapid", "rare", "round", "shiny", "silent", "silver",
+    "smooth", "soft", "steady", "sunny", "tall", "tidy", "warm", "wise",
+]
+
+const NOUNS: [str; 64] = [
+    "acorn", "anchor", "badger", "beaver", "birch", "bison", "breeze", "brook",
+    "canyon", "cedar", "cloud", "comet", "coral", "crane", "cricket", "dolphin",
+    "eagle", "ember", "falcon", "fern", "finch", "forest", "fox", "garden",
+    "glacier", "harbor", "hare", "hazel", "heron", "hill", "island", "jay",
+    "koala", "lake", "lantern", "lark", "lemur", "lynx", "maple", "marten",
+    "meadow", "moth", "otter", "owl", "panda", "pebble", "pine", "planet",
+    "puffin", "raven", "reef", "river", "robin", "seal", "sparrow", "spruce",
+    "stone", "swan", "tiger", "turtle", "valley", "walrus", "willow", "wren",
+]
+
+const VERBS: [str; 64] = [
+    "arrives", "asks", "bakes", "bends", "blinks", "builds", "calls", "carries",
+    "climbs", "counts", "cycles", "dances", "dives", "draws", "dreams", "drifts",
+    "echoes", "floats", "flows", "follows", "gathers", "glides", "glows", "grows",
+    "hides", "hikes", "hums", "jumps", "knits", "lands", "laughs", "leads",
+    "learns", "listens", "looks", "moves", "naps", "nods", "paints", "plays",
+    "points", "rests", "returns", "rides", "rises", "rolls", "runs", "sails",
+    "shines", "sings", "skates", "sleeps", "smiles", "speaks", "spins", "stays",
+    "swims", "travels", "turns", "waits", "walks", "waves", "whistles", "writes",
+]
+
+/// How many names `change_name` has.
+const NAMES: u64 = 262_144
+
+/// The name number `n`, for any `n`. Numbers that follow each other give different names.
+priv fn change_name(n: u64) -> str {
+    "${ADJECTIVES[n % 64]}-${NOUNS[n / 64 % 64]}-${VERBS[n / 4096 % 64]}"
+}

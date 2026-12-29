@@ -1,0 +1,65 @@
+/// Works out a release from the text of the files, without a change to any file.
+namespace toetag
+
+/// What a release reads. A file that does not exist is `.None`.
+priv struct Files {
+    manifest: str
+    lock: Option<str> = .None
+    readme: Option<str> = .None
+    changelog: Option<str> = .None
+    /// The name and content of each change file.
+    changes: Vec<(str, str)> = []
+}
+
+/// A change of one file. `.None` means that there is no file, before or after.
+@derive(Eq, Show)
+priv struct Edit { path: str, old: Option<str>, new: Option<str> }
+
+priv struct Plan {
+    package: Package
+    changes: Vec<Change>
+    /// `.None` if no change needs a release.
+    next: Option<semver.Version>
+    /// What `toetag version` does to the files.
+    edits: Vec<Edit>
+}
+
+/// Checks all files and returns what a release would do. Without a waiting change, this still
+/// checks that the versions in all files are equal.
+priv fn plan(files: Files) -> Plan fails { Error } {
+    let package = parse_package(files.manifest)?
+    let changes: Vec<Change> = []
+    let bump: Option<Bump> = .None
+    for (name, source) in files.changes {
+        let change = parse_change(name, source, package.name)?
+        // `.None` is less than each bump.
+        bump = std.num.max(bump, change.bump)
+        changes.push(move change)
+    }
+    let next = if bump is .Some(b) {
+        try { raise(package.version, b)? } catch {
+            _ => fail Error { message: "package.blood has the version ${package.version}, which is too big to raise" },
+        }
+    } else { package.version.clone() }
+    let lock = if files.lock is .Some(text) { set_lock_version(text, package, next)? } else { "" }
+    let readme = if files.readme is .Some(text) { set_readme_version(text, package, next)? } else { "" }
+
+    let edits: Vec<Edit> = []
+    if bump.is_some() {
+        let version = next.to_str()
+        let manifest = splice(files.manifest, package.at, package.version.formatted_len(), version)
+        let changelog = add_section(files.changelog, package.name, version, render_changes(changes))?
+        edits.push(Edit { path: "package.blood", old: .Some(files.manifest.clone()), new: .Some(manifest) })
+        edits.push(Edit { path: "CHANGELOG.md", old: files.changelog.clone(), new: .Some(changelog) })
+        if files.lock is .Some(old) && old != lock {
+            edits.push(Edit { path: "package.lock", old: .Some(old.clone()), new: .Some(lock) })
+        }
+        if files.readme is .Some(old) && old != readme {
+            edits.push(Edit { path: "README.md", old: .Some(old.clone()), new: .Some(readme) })
+        }
+    }
+    for (name, source) in files.changes {
+        edits.push(Edit { path: ".toetag/$name", old: .Some(source.clone()), new: .None })
+    }
+    Plan { package, changes, next: if bump.is_some() { .Some(next) } else { .None }, edits }
+}

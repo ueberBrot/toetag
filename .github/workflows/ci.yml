@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The branch rules require this job by name.
+  check:
+    name: CI Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only the compiler and the sources of packages. Blood 0.0.26 can reuse old compiled code by mistake.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/blood
+            ~/.cache/blood/v1/pkgs
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/blood-checksums.txt', '.github/install-blood.sh', 'package.blood', 'package.lock') }}
+      - name: Install Blood
+        run: |
+          [ -d ~/blood ] || .github/install-blood.sh ~/blood
+          echo ~/blood >> "$GITHUB_PATH"
+      - run: blood check --all-errors
+      - run: blood lint
+      - run: blood test

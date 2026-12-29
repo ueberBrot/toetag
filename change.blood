@@ -1,0 +1,126 @@
+/// The files in `.toetag/`: one change each, with its bump and its text for the changelog.
+namespace toetag
+
+/// What is wrong, where, and how to fix it.
+@derive(Eq)
+pub struct Error { message: str }
+
+impl Show for Error {
+    fn show(x: Self, mut s: str) { s.push(x.message) }
+}
+
+/// How far a change raises the version.
+@derive(Copy, Eq, Ord, cli.Value)
+pub enum Bump { Patch, Minor, Major }
+
+impl Show for Bump {
+    fn show(x: Self, mut s: str) {
+        s.push(match x { .Patch => "patch", .Minor => "minor", .Major => "major" })
+    }
+}
+
+/// One file in `.toetag/`.
+@derive(Eq, Show)
+pub struct Change {
+    file: str
+    /// `.None` if the change needs no release.
+    bump: Option<Bump>
+    text: str
+}
+
+/// Whether a file with this name in `.toetag/` is a change. All other files are left alone.
+priv fn is_change_file(name: str) -> bool {
+    let lower = name.ascii_lower_str()
+    lower.ends_with(".md") && !lower.starts_with(".") && lower != "readme.md"
+}
+
+/// Reads the change file `file` of the package `package`.
+priv fn parse_change(file: str, source: str, package: str) -> Change fails { Error } {
+    let path = ".toetag/$file"
+    let text = unix_lines(source)
+    // Some editors on Windows put a byte order mark first.
+    let start = line_end(text, 0)
+    if (text[..start].strip_prefix("\u{feff}") ?? text[..start].clone()).trim_end() != "---" {
+        fail Error { message: "$path does not start with a line ---; add ---, \"$package\": patch and --- above the text" }
+    }
+    let (end, rest) = loop (at: u64 = start) {
+        if at == text.len() {
+            fail Error { message: "$path has no second line ---; add it between the package and the text" }
+        }
+        let next = line_end(text, at)
+        if text[at..next].trim_end_view() == "---" { break (at, next) }
+        continue(next)
+    }
+    let bump = parse_bump(path, text[start..end], package)?
+    let body = clean(text[rest..])
+    if bump.is_some() && body.is_empty() {
+        fail Error { message: "$path has no text; write what changed below the second line ---" }
+    }
+    Change { file: file.clone(), bump, text: body }
+}
+
+/// The bump that the lines between `---` give to `package`.
+priv fn parse_bump(path: str, front: str, package: str) -> Option<Bump> fails { Error } {
+    let doc = try {
+        yaml.parse_with(front, yaml.Options { allow_duplicate_keys: false, ..yaml.Options.default() })?
+    } catch {
+        // The front matter starts in line 2 of the file.
+        e => fail Error { message: "$path has invalid YAML in line ${e.line + 1}: ${e.msg}" },
+    }
+    let .Some(root) = doc.root_id() else { return .None }
+    if doc.kind(root) != .Map {
+        fail Error { message: "$path must have a line \"$package\": patch between the lines ---, or nothing" }
+    }
+    let bump: Option<Bump> = .None
+    for i in 0..doc.pair_count(root) {
+        let name = text_at(doc, root, 2 * i)
+        if name != package {
+            fail Error { message: "$path is for the package \"$name\", but this repo has \"$package\"; correct the name" }
+        }
+        let word = text_at(doc, root, 2 * i + 1)
+        bump = .Some(try { Bump.parse(word)? } catch {
+            _ => fail Error { message: "$path has the bump \"$word\"; use patch, minor or major" },
+        })
+    }
+    bump
+}
+
+/// The text of a key or value, or nothing if it is a list or a map.
+priv fn text_at(doc: yaml.Doc, map: yaml.NodeId, i: u64) -> str {
+    let .Some(id) = doc.at(map, i) else { return "" }
+    doc.as_str(id) ?? ""
+}
+
+/// The content of a change file. `clean` the text first.
+priv fn render_change(package: str, bump: Option<Bump>, text: str) -> str {
+    let out = if bump is .Some(b) { "---\n\"$package\": $b\n---\n" } else { "---\n---\n" }
+    if !text.is_empty() { out.push("\n$text\n") }
+    out
+}
+
+/// `text` with `\n` line endings, without blank lines at the start and whitespace at the end.
+priv fn clean(text: str) -> str {
+    let out = unix_lines(text).trim_end()
+    let start: u64 = 0
+    while start < out.len() && out[start..line_end(out, start)].trim_view().is_empty() {
+        start = line_end(out, start)
+    }
+    out[start..].clone()
+}
+
+/// `text` with `\n` line endings. In Markdown, a `\r` on its own ends a line too.
+priv fn unix_lines(text: str) -> str { text.replace("\r\n", "\n").replace("\r", "\n") }
+
+/// Where the line at `from` ends, after its `\n`.
+priv fn line_end(text: str, from: u64) -> u64 {
+    try { text.find_from("\n", from)? + 1 } catch { NotFound { .. } => text.len() }
+}
+
+/// Raises `version` as SemVer says, also below 1.0.0: a minor change turns 0.0.1 into 0.1.0.
+priv fn raise(version: semver.Version, bump: Bump) -> semver.Version fails { std.Overflow } {
+    match bump {
+        .Patch => semver.Version.new(version.major, version.minor, version.patch.checked_add(1)?),
+        .Minor => semver.Version.new(version.major, version.minor.checked_add(1)?, 0),
+        .Major => semver.Version.new(version.major.checked_add(1)?, 0, 0),
+    }
+}

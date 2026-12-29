@@ -1,0 +1,129 @@
+namespace toetag
+
+/// The message of the error that `source` gives as `.toetag/a.md` of the package `demo`.
+priv fn change_error(source: str) -> str {
+    try { "no error: ${parse_change("a.md", source, "demo")?}" } catch { e => e.message }
+}
+
+test "a change file has a bump and a text" {
+    let change = parse_change("a.md", "---\n\"demo\": patch\n---\n\nFix it.\n", "demo")?
+    assert change == Change { file: "a.md", bump: .Some(.Patch), text: "Fix it." }
+    for (front, bump) in [("demo: minor", Bump.Minor), ("'demo': major # why", Bump.Major), ("{demo: patch}", Bump.Patch)] {
+        assert parse_change("a.md", "---\n$front\n---\nx", "demo")?.bump == .Some(bump)
+    }
+}
+
+test "a change file without a package needs no release" {
+    for source in ["---\n---", "---\n---\n", "\u{feff}---\r\n\r\n---\r\n", "---\n# nothing\n---\n", "---\n{}\n---\n"] {
+        assert parse_change("a.md", source, "demo")? == Change { file: "a.md", bump: .None, text: "" }
+    }
+    assert parse_change("a.md", "---\n---\n\nOnly tests.\n", "demo")?.text == "Only tests."
+}
+
+test "a broken change file says what to do" {
+    let start = ".toetag/a.md does not start with a line ---; add ---, \"demo\": patch and --- above the text"
+    for source in ["", "Fix it.", "\n---\n---\n", "----\n---\n", "--- demo: patch\n---\n"] {
+        assert change_error(source) == start
+    }
+    for source in ["---", "---\n", "---\ndemo: patch\n", "---\ndemo: patch\n ---\n", "---\ndemo: patch\n----"] {
+        assert change_error(source) == ".toetag/a.md has no second line ---; add it between the package and the text"
+    }
+    for source in ["---\ndemo: patch\n---", "---\ndemo: patch\n---\n \n\t\r\n"] {
+        assert change_error(source) == ".toetag/a.md has no text; write what changed below the second line ---"
+    }
+    for word in ["huge", "Patch", "none", "", "[patch]", "1"] {
+        let shown = if word == "[patch]" { "" } else { word }
+        assert change_error("---\ndemo: $word\n---\nx") == ".toetag/a.md has the bump \"$shown\"; use patch, minor or major"
+    }
+    assert change_error("---\nother: patch\n---\nx")
+        == ".toetag/a.md is for the package \"other\", but this repo has \"demo\"; correct the name"
+    assert change_error("---\ndemo: patch\nother: patch\n---\nx")
+        == ".toetag/a.md is for the package \"other\", but this repo has \"demo\"; correct the name"
+    for front in ["demo", "- demo", "- demo: patch"] {
+        assert change_error("---\n$front\n---\nx")
+            == ".toetag/a.md must have a line \"demo\": patch between the lines ---, or nothing"
+    }
+    assert change_error("---\ndemo: patch\n demo: x: y\n---\nx").starts_with(".toetag/a.md has invalid YAML in line 3: ")
+    assert change_error("---\ndemo: patch\ndemo: minor\n---\nx").starts_with(".toetag/a.md has invalid YAML in line 3: ")
+}
+
+test "clean removes only blank lines around a text" {
+    for (text, want) in [
+        ("", ""), (" \n\t\n", ""), ("a", "a"), ("\n \n  a\n\n b \n\n", "  a\n\n b"), ("a\r\nb\r\n", "a\nb"), ("a\rb", "a\nb"), ("a\r\r\nb", "a\n\nb"),
+    ] {
+        assert clean(text) == want
+    }
+}
+
+/// What a changelog can hold, and what could confuse a parser.
+const PARTS: [str; 33] = [
+    "\n", "\n", "\n\n", "\r\n", "\r", "---", "---\n", "\n---\n", "- ", "* ", "1. ", "# ", "## 0.0.1", "\n## 9.9.9\n", "### Patch Changes\n",
+    "```", "\n```\n", "~~~\n", "    ", "\t", " ", "<!-- ", "-->", "<div>\n", "> ", "`x`", "\"demo\": patch\n", "word", "é", "🎉",
+    "[a]: b\n", "|a|b|\n|-|-|\n", "\\",
+]
+
+/// A text from up to 11 `PARTS`.
+priv fn draw_text(mut t: std.Tape) -> str {
+    let out = ""
+    for _ in 0..t.pick(12) { out.push(PARTS[t.pick(PARTS.len())]) }
+    out
+}
+
+test "each text survives the way into a change file and back" {
+    verify.property(seed: 1, trials: 5000) { mut t =>
+        let text = clean(draw_text(mut t))
+        let bump: Option<Bump> = if text.is_empty() { Option<Bump>.None } else { [Option<Bump>.None, .Some(Bump.Patch), .Some(Bump.Minor), .Some(Bump.Major)][t.pick(4)] }
+        let source = render_change("demo", bump, text)
+        // Git on Windows can change the line endings of the file.
+        let back = try { parse_change("a.md", if t.bool() { source.replace("\n", "\r\n") } else { source }, "demo")? } catch { Error { .. } => return false }
+        back == Change { file: "a.md", bump, text }
+    }
+}
+
+test "no input makes the parser trap" {
+    verify.property(seed: 2, trials: 5000) { mut t =>
+        let source = "${["", "---\n", "\u{feff}---\r\n"][t.pick(3)]}${if t.bool() { draw_text(mut t) } else { t.utf8(40) }}"
+        try { parse_change("a.md", source, "demo")?.file == "a.md" } catch { e => e.message.starts_with(".toetag/a.md ") }
+    }
+}
+
+test "only Markdown files are changes" {
+    for name in ["a.md", "A.MD", "a b.md", "é.md", "readme.md.md", "-.md"] { assert is_change_file(name) }
+    for name in ["README.md", "readme.MD", ".md", ".a.md", "a.txt", "a.md~", "a.md.orig", "md", "config.json"] { assert !is_change_file(name) }
+}
+
+test "the biggest change wins, also over no release" {
+    assert Bump.Major > Bump.Minor && Bump.Minor > Bump.Patch
+    assert Option<Bump>.None < .Some(Bump.Patch)
+}
+
+test "a bump follows SemVer" {
+    for (from, bump, to) in [
+        ("0.0.1", Bump.Patch, "0.0.2"), ("0.0.1", Bump.Minor, "0.1.0"), ("0.0.1", Bump.Major, "1.0.0"),
+        ("1.2.3", Bump.Patch, "1.2.4"), ("1.2.3", Bump.Minor, "1.3.0"), ("1.2.3", Bump.Major, "2.0.0"), ("0.9.9", Bump.Patch, "0.9.10"),
+    ] {
+        assert raise(semver.Version.parse(from)?, bump)?.to_str() == to
+    }
+    let top = std.u64.MAX
+    for (from, bump) in [("0.0.$top", Bump.Patch), ("0.$top.0", Bump.Minor), ("$top.0.0", Bump.Major)] {
+        assert (try raise(semver.Version.parse(from)?, bump)).is_err()
+    }
+    assert raise(semver.Version.parse("0.$top.$top")?, .Major)?.to_str() == "1.0.0"
+}
+
+test "all names are different and safe" {
+    let names: Set<str> = Set.new()
+    for n in 0..NAMES {
+        let name = change_name(n)
+        assert is_change_file("$name.md")
+        names.insert(move name)
+    }
+    assert names.len() == NAMES
+    for words in [ADJECTIVES, NOUNS, VERBS] {
+        for word in words {
+            assert !word.is_empty()
+            for i in 0..word.len() { assert std.text.is_ascii_lower(word.byte(i)) }
+        }
+    }
+    assert change_name(std.u64.MAX) == change_name(NAMES - 1)
+}

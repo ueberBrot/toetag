@@ -1,0 +1,154 @@
+/// Finds, reads and writes the files of a package.
+namespace toetag
+
+priv struct Repo {
+    /// The folder with `package.blood`.
+    dir: str
+    /// The root folder of the Git repo, if there is one.
+    git: Option<str>
+}
+
+/// A bigger file is a mistake or an attack.
+const MAX_FILE: u64 = 16_777_216
+
+/// Finds the package of the folder `start`: in it or above it, but not above the Git repo.
+priv fn find_repo(start: str) -> Repo needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let at = std.sys.Fs.resolve(start)?
+    let dir: Option<str> = .None
+    let git: Option<str> = .None
+    while true {
+        let workspace = std.path.join(at, "workspace.blood")
+        if std.sys.Fs.exists(workspace)? {
+            fail Error { message: "$workspace makes this a workspace, but toetag supports only one package per repo" }
+        }
+        if dir.is_none() && std.sys.Fs.exists(std.path.join(at, "package.blood"))? { dir = .Some(at.clone()) }
+        if std.sys.Fs.exists(std.path.join(at, ".git"))? {
+            git = .Some(at)
+            break
+        }
+        at = std.path.parent(at) ?? break
+    }
+    let .Some(found) = dir else {
+        fail Error { message: "no package.blood here or in a folder above; run toetag in a Blood package" }
+    }
+    Repo { dir: found.clone(), git }
+}
+
+priv fn read_package(repo: Repo) -> Package needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    parse_package(read_file(repo, "package.blood")? ?? "")?
+}
+
+/// Reads all files that a release needs.
+priv fn read_files(repo: Repo) -> Files needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    Files {
+        manifest: read_file(repo, "package.blood")? ?? "",
+        lock: read_file(repo, "package.lock")?,
+        readme: read_file(repo, "README.md")?,
+        changelog: read_file(repo, "CHANGELOG.md")?,
+        changes: read_changes(repo)?,
+    }
+}
+
+priv fn read_changes(repo: Repo) -> Vec<(str, str)> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let changes: Vec<(str, str)> = []
+    if !has_folder(repo)? { return changes }
+    let listing = std.sys.Fs.list_lossless(std.path.join(repo.dir, ".toetag"))?
+    if !listing.invalid.is_empty() {
+        fail Error { message: ".toetag/ has a file name that is not valid UTF-8; rename the file" }
+    }
+    for entry in listing.entries {
+        if !is_change_file(entry.name) { continue }
+        if read_file(repo, ".toetag/${entry.name}")? is .Some(text) { changes.push((entry.name.clone(), text.clone())) }
+    }
+    changes
+}
+
+/// Whether the package has a `.toetag` folder. A symlink could lead out of the repo.
+priv fn has_folder(repo: Repo) -> bool needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    match stat(std.path.join(repo.dir, ".toetag"))? {
+        .None => false,
+        .Some(found) if found.kind == .Dir => true,
+        _ => fail Error { message: ".toetag is not a folder; delete it, or replace it with a folder" },
+    }
+}
+
+/// What is at `path`, without following a symlink.
+priv fn stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { kind: .NotFound, .. } => .None, _ => ? }
+}
+
+/// The text of the file `name` in the package, or `.None` if there is no such file.
+priv fn read_file(repo: Repo, name: str) -> Option<str> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let path = std.path.join(repo.dir, name)
+    let .Some(found) = stat(path)? else { return .None }
+    if found.kind == .Symlink { fail Error { message: "$name is a symbolic link; replace it with the file" } }
+    if found.kind != .File { fail Error { message: "$name is not a file; replace it with a file" } }
+    if found.len > MAX_FILE { fail Error { message: "$name is too big; toetag reads files up to 16 MiB" } }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_FILE)?
+    try { .Some(bytes.to_str()?) } catch {
+        std.Malformed { .. } => fail Error { message: "$name is not valid UTF-8; save it as UTF-8" },
+    }
+}
+
+/// Makes all edits, or none of them if one fails.
+priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let done: u64 = 0
+    try {
+        for edit in edits {
+            write_file(repo, edit.path, edit.new)?
+            done += 1
+        }
+    } catch {
+        e => {
+            for i in 0..done {
+                let edit = edits[done - 1 - i]
+                try { write_file(repo, edit.path, edit.old)? } catch {
+                    undo => fail Error { message: "$e; undoing the changes failed too: $undo; use git to restore the files" },
+                }
+            }
+            fail e
+        },
+    }
+}
+
+/// Replaces the file `name` in one step, or deletes it if `text` is `.None`.
+priv fn write_file(repo: Repo, name: str, text: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(repo.dir, name)
+    let .Some(content) = text else { return std.sys.Fs.remove(path)? }
+    // 0o644, or the permissions of the old file.
+    let mode: u32 = if stat(path)? is .Some(old) { old.mode.to_u32() & 511 } else { 420 }
+    let file = std.sys.AtomicFile.create(path, mode)?
+    try { file.write_all(content)? } catch {
+        e => {
+            std.sys.AtomicFile.abort(move file)
+            fail e
+        },
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
+/// Writes a change file with an unused name, and returns its path in the package.
+priv fn write_change(repo: Repo, content: str) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let folder = std.path.join(repo.dir, ".toetag")
+    if !has_folder(repo)? { std.sys.Fs.create_dir(folder)? }
+    // `std` makes temporary names from the same number, so this needs no access to a clock or to
+    // random numbers. It must differ on each branch, also for the same text.
+    let (_, seed) = std.sys.Fs.temp_seed(".toetag")
+    for i in 0..NAMES {
+        let path = ".toetag/${change_name(seed.wrapping_add(i))}.md"
+        let full = std.path.join(repo.dir, path)
+        let file = try { std.sys.Fs.open(full, .CreateNew)? } catch {
+            std.sys.IoError { kind: .Exists, .. } => continue,
+            _ => ?
+        }
+        defer std.sys.Fs.close_quiet(move file)
+        try { std.sys.Fs.write_all(file, content)? } catch {
+            e => {
+                std.sys.Fs.remove(full)?
+                fail e
+            },
+        }
+        return path
+    }
+    fail Error { message: ".toetag/ has no free name left; run toetag version" }
+}

@@ -1,0 +1,95 @@
+namespace toetag
+
+priv fn change(bump: Bump, text: str) -> Change { Change { file: "a.md", bump: .Some(bump), text: text.clone() } }
+
+priv fn added(source: Option<str>, version: str, text: str) -> str {
+    try { add_section(source, "demo", version, text)? } catch { e => e.message }
+}
+
+test "a section has the biggest changes first" {
+    assert render_changes([change(.Patch, "Fix a."), change(.Minor, "Add b."), change(.Patch, "Fix c."), change(.Major, "Remove d.")])
+        == "### Major Changes\n\n- Remove d.\n\n### Minor Changes\n\n- Add b.\n\n### Patch Changes\n\n- Fix a.\n- Fix c."
+    assert render_changes([change(.Patch, "Fix a.\n\n- x\n  y"), Change { file: "b.md", bump: .None, text: "Tests." }, change(.Patch, "Fix c.")])
+        == "### Patch Changes\n\n- Fix a.\n\n  - x\n    y\n\n- Fix c."
+}
+
+test "a new section comes first and the old ones stay" {
+    let first = "# demo\n\n## 0.0.1\n\n### Patch Changes\n\n- The first release.\n\n  - It works.\n"
+    for old in [Option<str>.None, .Some(""), .Some("\n \n")] {
+        assert added(old, "0.0.1", "### Patch Changes\n\n- The first release.\n\n  - It works.") == first
+    }
+    assert added(.Some(first), "0.0.2", "- x")
+        == "# demo\n\n## 0.0.2\n\n- x\n\n## 0.0.1\n\n### Patch Changes\n\n- The first release.\n\n  - It works.\n"
+    assert added(.Some("# demo\n\nAll changes.\n"), "0.0.2", "- x") == "# demo\n\nAll changes.\n\n## 0.0.2\n\n- x\n"
+    assert added(.Some("# demo"), "0.0.2", "- x") == "# demo\n\n## 0.0.2\n\n- x\n"
+    assert added(.Some("# demo\r\n\r\n## 0.0.1\r\n\r\n- a\r\n"), "0.0.2", "- x\n- y")
+        == "# demo\r\n\r\n## 0.0.2\r\n\r\n- x\r\n- y\r\n\r\n## 0.0.1\r\n\r\n- a\r\n"
+    // Neither of these headings starts a section.
+    let hidden = "# demo\n\n```md\n## 0.0.0\n```\n\n- a\n\n  ## 0.0.0\n\n> ## 0.0.0\n\n"
+    assert added(.Some("${hidden}## 0.0.1\n"), "0.0.2", "- x") == "${hidden}## 0.0.2\n\n- x\n\n## 0.0.1\n"
+}
+
+test "a changelog that can't take the section says what to do" {
+    assert added(.Some("# demo\n\n## 0.0.2\n\n- a\n"), "0.0.2", "- x")
+        == "CHANGELOG.md already has a section for 0.0.2; delete it, or correct the version in package.blood"
+    for open in ["```\n", "<!--\n", "~~~sh\n## 0.0.1\n"] {
+        assert added(.Some("# demo\n\n$open"), "0.0.2", "- x")
+            == "CHANGELOG.md has a code block or an HTML comment that does not end; close it"
+    }
+}
+
+test "the notes of a version end at the next version" {
+    let source = "# demo\n\nText.\n\n## 0.0.3 ##\n\n### Patch Changes\n\n- a\n\n  ## 0.0.2\n\n```\n## 0.0.2\n```\n\n## 0.0.2\n- b\n\n0.0.1\n---\n\n- c\n\n# Old\n\n- d\n"
+    assert section_text(source, "0.0.3") == .Some("### Patch Changes\n\n- a\n\n  ## 0.0.2\n\n```\n## 0.0.2\n```")
+    assert section_text(source, "0.0.2") == .Some("- b")
+    assert section_text(source, "0.0.1") == .Some("- c")
+    assert section_text(source, "0.0") == .None
+    assert section_text("## 0.0.1", "0.0.1") == .Some("")
+    assert section_text("", "0.0.1") == .None
+}
+
+/// The text that `list_item` got.
+priv fn from_item(item: str) -> str {
+    let body = item.strip_prefix("-\n  ") ?? item[2..].clone()
+    body.replace("\n  ", "\n")
+}
+
+test "each text survives the way into the changelog and back" {
+    verify.property(seed: 5, trials: 5000) { mut t =>
+        let texts = [clean(draw_text(mut t)) for _ in 0..1 + t.pick(3)].filter { text => !text.is_empty() }
+        if texts.is_empty() { return true }
+        let changes: Vec<Change> = [change([Bump.Patch, .Minor, .Major][t.pick(3)], text) for text in texts]
+        let body = render_changes(changes)
+        let old = ["", "# demo\n\n## 0.0.1\n\n- a\n", "# demo\r\n\r\n## 0.0.1\r\n\r\n- a\r\n"][t.pick(3)].clone()
+        let source = try { add_section(.Some(old.clone()), "demo", "0.0.2", body)? } catch { Error { .. } => return false }
+        // The old sections stay byte for byte, and the new one has nothing but the changes.
+        if !old.is_empty() && section_text(source, "0.0.1") != .Some("- a") { return false }
+        if section_text(source, "0.0.2") != .Some(body) || sections(source).len() != if old.is_empty() { 1 } else { 2 } { return false }
+        texts.all { text => from_item(list_item(text)) == text }
+    }
+}
+
+test "a text means the same in the changelog as on its own" {
+    verify.property(seed: 6, trials: 5000) { mut t =>
+        // A tab reaches to the next tab stop, so behind the spaces of the list it is narrower.
+        let text = clean(draw_text(mut t).replace("\t", "    "))
+        if text.is_empty() { return true }
+        // `md` adds line ends around tags that mean nothing, and not always the same ones.
+        // The other items make each item a paragraph, as in the text on its own.
+        let html = md.to_html("${list_item(text)}\n\n- x\n\n- y\n").replace("<li>\n", "<li>").replace("\n</", "</")
+        let want = "<ul>\n<li>${md.to_html("$text\n")}</li>\n<li><p>x</p>\n</li>\n<li><p>y</p>\n</li>\n</ul>\n".replace("<li>\n", "<li>").replace("\n</", "</")
+        t.show("html", html)
+        t.show("want", want)
+        html == want
+    }
+}
+
+test "no input makes the changelog reader trap" {
+    verify.property(seed: 7, trials: 5000) { mut t =>
+        let source = "${draw_text(mut t)}${t.utf8(20)}${draw_text(mut t)}"
+        for section in sections(source) {
+            if section.start > section.body || section.body > section.end || section.end > source.len() { return false }
+        }
+        true
+    }
+}

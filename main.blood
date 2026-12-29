@@ -1,0 +1,143 @@
+/// Versions and changelogs for Blood packages, from one small file for each change.
+namespace toetag
+
+/// Versions and changelogs for Blood packages
+@derive(cli.Command)
+@cli.Command(name: "toetag", after_help: "Each branch adds a change file. A release uses all of them:\n\n  toetag add --bump patch --message \"Fix the crash on empty input.\"\n  toetag version\n  git add --all && git commit --message \"Release 0.0.2\"\n  toetag tag\n  git push --follow-tags")
+pub enum Args {
+    /// Describe a change in a new file in .toetag/
+    Add {
+        @cli.Command(short: "b", help: "How far the change raises the version")
+        bump: Option<Bump>
+        @cli.Command(short: "m", value_name: "TEXT", help: "The text for the changelog, in Markdown")
+        message: Option<str>
+        @cli.Command(conflicts: "bump", help: "Say that the change needs no release")
+        empty: bool
+    }
+    /// Show the waiting changes and the next version
+    Status {
+        @cli.Command(value_name: "REF", help: "Fail if this branch has changes since REF, but no new file in .toetag/")
+        since: Option<str>
+    }
+    /// Set the next version, update CHANGELOG.md and delete the used files
+    Version
+    /// Create the Git tag of the current version, without a push
+    Tag
+    /// Print the changelog of a version
+    Notes {
+        @cli.Command(positional: true, help: "Such as 0.0.2 or v0.0.2. Without it, the current version")
+        version: Option<str>
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try {
+        let args = cli.parse<Args>(std.os.args())?
+        run(args, ".")?
+        0
+    } catch {
+        cli.Usage { message, usage, code, kind } => cli.report(cli.Usage { message, usage, code, kind }),
+        std.sys.IoError { kind, path } => refuse("${std.sys.io(kind, path)}"),
+        e => refuse(e.message),
+    }
+}
+
+priv fn refuse(message: str) -> u8 needs { std.sys.Stdio } {
+    // A file name from the repo can hold control characters.
+    std.sys.Stdio.eprintln("toetag: ${message.escape_term_hazards()}")
+    1
+}
+
+/// Runs the command `args` for the package of the folder `start`.
+priv fn run(args: Args, start: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { Error, std.sys.IoError }
+{
+    let repo = find_repo(start)?
+    match args {
+        .Add { bump, message, empty } => add(repo, bump, message, empty)?,
+        .Status { since } => {
+            let plan = plan(read_files(repo)?)?
+            say(status_text(plan))?
+            if since is .Some(name) { check_since(repo, plan.package, name)? }
+        },
+        .Version => {
+            let plan = plan(read_files(repo)?)?
+            apply(repo, plan.edits)?
+            say(version_text(plan))?
+        },
+        .Tag => say(create_tag(repo, plan(read_files(repo)?)?)?)?,
+        .Notes { version } => say(notes(repo, version)?)?,
+    }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+priv fn add(repo: Repo, bump: Option<Bump>, message: Option<str>, empty: bool)
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { Error, std.sys.IoError }
+{
+    let package = read_package(repo)?
+    let can_ask = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
+    let raise: Option<Bump> = if empty { .None } else if bump.is_some() { bump } else {
+        if !can_ask { fail Error { message: "--bump is missing; add --bump patch, minor or major, or --empty for a change that needs no release" } }
+        .Some(ask_bump(package)?)
+    }
+    let text = if message is .Some(given) { clean(given) } else if empty { "" } else {
+        if !can_ask { fail Error { message: "--message is missing; add --message with the text for the changelog" } }
+        ask("What changed? ")?
+    }
+    if text.is_empty() && !empty { fail Error { message: "the text is empty; say what changed, for the people who use ${package.name}" } }
+    say("created ${write_change(repo, render_change(package.name, raise, text))?}")?
+}
+
+/// Asks until the answer is a bump.
+priv fn ask_bump(package: Package) -> Bump needs { std.sys.Stdio } fails { Error, std.sys.IoError } {
+    loop {
+        let answer = ask("Bump ${package.name} ${package.version} by patch, minor or major? ")?
+        if (try Bump.parse(answer.trim())).ok() is .Some(bump) { return bump }
+    }
+}
+
+priv fn ask(question: str) -> str needs { std.sys.Stdio } fails { Error, std.sys.IoError } {
+    std.sys.Stdio.write_out(question)?
+    // A terminal gives one line at a time.
+    let line = std.bytes.Bytes.new()
+    if std.sys.Stdio.read_in(mut line)? == 0 { fail Error { message: "cancelled; nothing was written" } }
+    clean(std.text.from_utf8_lossy(line))
+}
+
+/// The answer of `toetag status`.
+priv fn status_text(plan: Plan) -> str {
+    let name = plan.package.name
+    let version = plan.package.version
+    let out = if plan.next is .Some(next) { "$name $version -> $next" } else { "$name $version, no change waits for a release" }
+    for change in plan.changes {
+        let kind = if change.bump is .Some(bump) { "$bump" } else { "empty" }
+        let line = "  $kind  ${change.file}  ${change.text[..line_end(change.text, 0)]}".trim_end()
+        out.push("\n${line.escape_term_hazards()}")
+    }
+    out
+}
+
+/// The answer of `toetag version`.
+priv fn version_text(plan: Plan) -> str {
+    let out = if plan.next is .Some(next) { "${plan.package.name} ${plan.package.version} -> $next" } else {
+        "${plan.package.name} stays at ${plan.package.version}, no change waits for a release"
+    }
+    for edit in plan.edits {
+        out.push("\n  ${if edit.new.is_some() { "changed" } else { "deleted" }} ${edit.path.escape_term_hazards()}")
+    }
+    out
+}
+
+/// The changelog section of `version`, or of the current version.
+priv fn notes(repo: Repo, version: Option<str>) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let wanted = if version is .Some(name) { name.strip_prefix("v") ?? name.clone() } else {
+        read_package(repo)?.version.to_str()
+    }
+    let .Some(changelog) = read_file(repo, "CHANGELOG.md")? else {
+        fail Error { message: "there is no CHANGELOG.md; toetag version creates it" }
+    }
+    section_text(changelog, wanted) ?? fail Error { message: "CHANGELOG.md has no section for $wanted" }
+}

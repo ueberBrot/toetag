@@ -1,0 +1,158 @@
+/// Finds and changes the version in `package.blood`, `package.lock` and `README.md`.
+namespace toetag
+
+/// A package that a Blood file describes.
+priv struct Entry {
+    name: str
+    version: str
+    /// The byte in the file where `version` starts.
+    at: u64
+}
+
+/// A word or a sign in a line of a Blood file.
+priv struct Token { text: str, at: u64 }
+
+/// The `kind { .. }` blocks in `source` that have a name and a version, such as `Package`.
+///
+/// Only plain strings count: not `r"0.1.0"`, and nothing with `\` or `$`.
+priv fn entries(source: str, kind: str) -> Vec<Entry> {
+    let tokens = tokens_of(source)
+    let found: Vec<Entry> = []
+    for i in 0..tokens.len() {
+        if tokens[i].text != kind || !is_token(tokens, i + 1, "{") { continue }
+        let name: Option<str> = .None
+        let version: Option<(str, u64)> = .None
+        let depth: u64 = 1
+        let at = i + 2
+        while at < tokens.len() && depth > 0 {
+            match tokens[at].text {
+                "{" | "[" | "(" => { depth += 1 },
+                "}" | "]" | ")" => { depth -= 1 },
+                "name" if depth == 1 && is_token(tokens, at + 1, ":") => { name = plain_string(tokens, at + 2) },
+                "version" if depth == 1 && is_token(tokens, at + 1, ":") => {
+                    if plain_string(tokens, at + 2) is .Some(text) { version = .Some((text, tokens[at + 2].at + 1)) }
+                },
+                _ => {},
+            }
+            at += 1
+        }
+        if name is .Some(n) && version is .Some(v) {
+            found.push(Entry { name: n.clone(), version: v.0.clone(), at: v.1 })
+        }
+    }
+    found
+}
+
+priv fn is_token(tokens: Vec<Token>, i: u64, text: str) -> bool { i < tokens.len() && tokens[i].text == text }
+
+/// The content of the plain string at token `i`.
+priv fn plain_string(tokens: Vec<Token>, i: u64) -> Option<str> {
+    if i >= tokens.len() { return .None }
+    let text = tokens[i].text
+    if text.len() < 2 || !text.starts_with("\"") || !text.ends_with("\"") { return .None }
+    let inner: view str = text[1..text.len() - 1]
+    if inner.contains("\"") || inner.contains("\\") || inner.contains("$") { return .None }
+    .Some(inner.to_owned())
+}
+
+/// The tokens of `source`, without spaces and comments, and with each bracket on its own.
+priv fn tokens_of(source: str) -> Vec<Token> {
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    let tokens: Vec<Token> = []
+    let from: u64 = 0
+    while from < source.len() {
+        let next = line_end(source, from)
+        let line: view str = source[from..next]
+        syntax.lex_line(mut lexer, line.trim_end_view(), mut spans)
+        for span in spans {
+            let text: view str = line[span.start..span.end]
+            match span.tone {
+                .Space | .Comment => {},
+                .Punctuation => {
+                    for i in 0..text.len() { tokens.push(Token { text: text[i..i + 1].clone(), at: from + span.start + i }) }
+                },
+                // The inner lines of a `"""` string are no tokens.
+                .StringLit if !text.starts_with("\"") => {},
+                _ => tokens.push(Token { text: text.to_owned(), at: from + span.start }),
+            }
+        }
+        from = next
+    }
+    tokens
+}
+
+/// The package in `package.blood`.
+priv struct Package {
+    name: str
+    version: semver.Version
+    /// The byte in the file where the version starts.
+    at: u64
+}
+
+priv fn parse_package(source: str) -> Package fails { Error } {
+    let found = entries(source, "Package")
+    let .Some(entry) = found.get_view(0) else {
+        fail Error { message: "package.blood has no name and version; add name: \"my_package\" and version: \"0.0.0\"" }
+    }
+    let version = try { semver.Version.parse(entry.version)? } catch {
+        e => fail Error { message: "package.blood has the version \"${entry.version}\", which is not valid: $e" },
+    }
+    if version.is_prerelease() || version.has_build() {
+        fail Error { message: "package.blood has the version ${entry.version}; toetag supports only versions such as 1.2.3" }
+    }
+    Package { name: entry.name.clone(), version, at: entry.at }
+}
+
+/// `package.lock` with the new version in the entry of `package` itself, if it has one.
+priv fn set_lock_version(source: str, package: Package, next: semver.Version) -> str fails { Error } {
+    let old = package.version.to_str()
+    let out = source.clone()
+    let found = entries(source, "LockedDep")
+    // From the end, so that the earlier positions stay right.
+    for i in 0..found.len() {
+        let entry = found[found.len() - 1 - i]
+        if entry.name != package.name { continue }
+        if entry.version != old {
+            fail Error { message: "package.lock has ${package.name} ${entry.version}, but package.blood has $old; make them equal" }
+        }
+        out = splice(out, entry.at, old.len(), next.to_str())
+    }
+    out
+}
+
+/// `README.md` with the new version in each install line of the current version of `package`.
+///
+/// An install line has `github:<owner>/<package>@v<version>`. Lines with another version stay, but
+/// if all of them have another version, one was forgotten, and this fails.
+priv fn set_readme_version(source: str, package: Package, next: semver.Version) -> str fails { Error } {
+    let old = package.version.to_str()
+    let marker = "/${package.name}@v"
+    let out = ""
+    let copied: u64 = 0
+    let from: u64 = 0
+    let other: Option<Error> = .None
+    while (try source.find_from(marker, from)).ok() is .Some(at) {
+        let start = at + marker.len()
+        from = start
+        let owner = source.rskip_bytes(at, { b => std.text.is_ascii_alnum(b) || b == '-' })
+        if owner == at || !source[..owner].ends_with("github:") { continue }
+        let end = source.skip_bytes(start, { b => std.text.is_ascii_alnum(b) || b == '.' || b == '-' || b == '+' })
+        // A period can end the sentence.
+        let version = source[start..source.rskip_bytes(end, { b => b == '.' })].clone()
+        if version == old {
+            out.push(source[copied..start])
+            out.push(next.to_str())
+            copied = start + old.len()
+        } else if (try semver.Version.parse(version)).is_ok() && other.is_none() {
+            let line = source[..at].count("\n") + 1
+            other = .Some(Error { message: "README.md installs v$version in line $line, but package.blood has $old; make them equal" })
+        }
+    }
+    if copied == 0 && other is .Some(e) { fail e.clone() }
+    out.push(source[copied..])
+    out
+}
+
+/// `text` with `len` bytes at `at` replaced by `new`.
+priv fn splice(text: str, at: u64, len: u64, new: str) -> str { "${text[..at]}$new${text[at + len..]}" }
