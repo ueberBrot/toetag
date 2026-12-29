@@ -60,11 +60,11 @@ test "a release changes the version in all files" {
     let edits: Vec<(str, str)> = []
     for edit in plan.edits { edits.push((edit.path.clone(), edit.new.clone() ?? "deleted")) }
     let want: Vec<(str, str)> = [
-        ("package.blood", "Package {\n    name: \"demo\"\n    version: \"0.1.0\"\n}\n"),
         ("CHANGELOG.md", "# demo\n\n## 0.1.0\n\n### Minor Changes\n\n- Add b.\n\n### Patch Changes\n\n- Fix a.\n\n## 0.0.1\n\n### Patch Changes\n\n- The first release.\n"),
         ("package.lock", LOCK.replace("\"demo\"\n      version: \"0.0.1\"", "\"demo\"\n      version: \"0.1.0\"")),
         ("README.md", "# demo\n\nblood pkg add github:me/demo@v0.1.0\n"),
         (".toetag/a.md", "deleted"), (".toetag/b.md", "deleted"), (".toetag/c.md", "deleted"),
+        ("package.blood", "Package {\n    name: \"demo\"\n    version: \"0.1.0\"\n}\n"),
     ]
     assert edits == want
 }
@@ -72,7 +72,7 @@ test "a release changes the version in all files" {
 test "a release needs only package.blood and a change" {
     let plan = plan(Files { manifest: "Package { name: \"x.y-z\", version: \"0.0.0\" }", changes: [("a.md", "---\nx.y-z: patch\n---\nFirst.")] })?
     assert [edit.new.clone() for edit in plan.edits] == [
-        .Some("Package { name: \"x.y-z\", version: \"0.0.1\" }"), .Some("# x.y-z\n\n## 0.0.1\n\n### Patch Changes\n\n- First.\n"), .None,
+        .Some("# x.y-z\n\n## 0.0.1\n\n### Patch Changes\n\n- First.\n"), .None, .Some("Package { name: \"x.y-z\", version: \"0.0.1\" }"),
     ]
 }
 
@@ -147,6 +147,21 @@ test "a release that fails at any file changes nothing" {
     assert failures == 11
 }
 
+test "a release that stops halfway is not released again" {
+    let files = Files { lock: .None, readme: .None, ..demo_files([("a.md", PATCH), ("b.md", MINOR)]) }
+    let count = plan(files)?.edits.len()
+    for done in 1..count {
+        provide { std.sys.MemFs } {
+            write_demo(files)?
+            let repo = find_repo("/repo")?
+            for edit in plan(files)?.edits[..done] { write_file(repo, edit.path, edit.new)? }
+            let after = read_files(repo)?
+            if after.changes.is_empty() { assert plan(after)?.next is .None }
+            else { assert plan_error(after).starts_with("CHANGELOG.md already has a section for 0.") }
+        }
+    }
+}
+
 /// Refuses to delete `b.md` and to write `a.md`.
 priv layer Locked: std.sys.Fs needs { std.sys.Fs } {
     fn remove(path: str) fails { std.sys.IoError } {
@@ -184,7 +199,7 @@ test "an add that fails leaves no file" {
 test "a release that the checks refuse changes nothing" {
     let bad: Vec<(Files, str)> = [
         (demo_files([("a.md", PATCH), ("b.md", "no")]), ".toetag/b.md does not start with a line ---; add ---, \"demo\": patch and --- above the text"),
-        (Files { changelog: .Some("## 0.0.2"), ..demo_files([("a.md", PATCH)]) }, "CHANGELOG.md already has a section for 0.0.2; delete it, or correct the version in package.blood"),
+        (Files { changelog: .Some("## 0.0.2"), ..demo_files([("a.md", PATCH)]) }, "CHANGELOG.md already has a section for 0.0.2; if toetag version was stopped, restore the files with git, or else correct the version in package.blood"),
         (Files { readme: .Some("github:me/demo@v9.0.0"), ..demo_files([("a.md", PATCH)]) }, "README.md installs v9.0.0 in line 1, but package.blood has 0.0.1; make them equal"),
         (Files { manifest: "Package { name: \"demo\", version: \"0.0.1-a\" }", ..demo_files([("a.md", PATCH)]) }, "package.blood has the version 0.0.1-a; toetag supports only versions such as 1.2.3"),
     ]
@@ -284,7 +299,7 @@ test "status and version say what waits" {
         std.sys.Stdio.Capture.clear_stdout()
         assert command(.Version) == "ok"
         assert std.sys.Stdio.Capture.stdout_text()?
-            == "demo 0.0.1 -> 0.0.2\n  changed package.blood\n  changed CHANGELOG.md\n  changed package.lock\n  changed README.md\n  deleted .toetag/a.md\n  deleted .toetag/b\\n.md\n"
+            == "demo 0.0.1 -> 0.0.2\n  changed CHANGELOG.md\n  changed package.lock\n  changed README.md\n  deleted .toetag/a.md\n  deleted .toetag/b\\n.md\n  changed package.blood\n"
         std.sys.Stdio.Capture.clear_stdout()
         assert command(.Version) == "ok" && command(.Status { since: .None }) == "ok"
         assert std.sys.Stdio.Capture.stdout_text()?
@@ -300,7 +315,7 @@ test "notes prints one section" {
             assert command(.Notes { version: version.clone() }) == "ok"
             assert std.sys.Stdio.Capture.stdout_text()? == "### Patch Changes\n\n- The first release.\n"
         }
-        assert command(.Notes { version: .Some("0.0.2") }) == "CHANGELOG.md has no section for 0.0.2"
+        assert command(.Notes { version: .Some("0.0.2") }) == "CHANGELOG.md has no section for \"0.0.2\""
         std.sys.Fs.remove("/repo/CHANGELOG.md")?
         assert command(.Notes { version: .None }) == "there is no CHANGELOG.md; toetag version creates it"
     }

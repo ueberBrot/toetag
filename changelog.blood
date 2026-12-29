@@ -66,10 +66,13 @@ priv fn render_changes(changes: [Change]) -> str {
 /// `text` as one item of a Markdown list.
 priv fn list_item(text: str) -> str {
     // After `- `, these characters would change what the first line means: `- ---` is a rule.
-    let out = if text.starts_with(" ") || text.starts_with("\t") || text.starts_with("-") { "-\n  " } else { "- " }
+    let below = text.starts_with(" ") || text.starts_with("\t") || text.starts_with("-")
+    // A tab reaches to the next of the columns 4, 8 and so on, so the text must start at one.
+    let pad = if text.contains("\t") && !below { "    " } else { "  " }
+    let out = if below { "-\n$pad" } else { "-${pad[1..]}" }
     let lines = text.split_views("\n")
     out.push(lines[0])
-    for line in lines[1..] { out.push(if line.is_empty() { "\n" } else { "\n  $line" }) }
+    for line in lines[1..] { out.push(if line.is_empty() { "\n" } else { "\n$pad$line" }) }
     out
 }
 
@@ -77,14 +80,18 @@ priv fn list_item(text: str) -> str {
 priv fn add_section(source: Option<str>, package: str, version: str, text: str) -> str fails { Error } {
     let old = source ?? ""
     if section_text(old, version).is_some() {
-        fail Error { message: "CHANGELOG.md already has a section for $version; delete it, or correct the version in package.blood" }
+        fail Error { message: "CHANGELOG.md already has a section for $version; if toetag version was stopped, restore the files with git, or else correct the version in package.blood" }
+    }
+    let first = (try sections(old).get(0)).ok()
+    if first is .Some(s) && (try semver.Version.parse(s.title)).is_err() {
+        fail Error { message: "CHANGELOG.md has the heading ${s.title}, which is not a version; toetag needs headings such as ## 0.0.1" }
     }
     let section = "## $version\n\n$text\n"
     if old.trim_view().is_empty() { return "# $package\n\n$section" }
     if old.contains("\r\n") { section = section.replace("\n", "\r\n") }
     let newline = if old.contains("\r\n") { "\r\n" } else { "\n" }
-    let out = if sections(old).get_view(0) is .Some(first) {
-        "${old[..first.start]}$section$newline${old[first.start..]}"
+    let out = if first is .Some(s) {
+        "${old[..s.start]}$section$newline${old[s.start..]}"
     } else {
         "${old.trim_end_view()}$newline$newline$section"
     }

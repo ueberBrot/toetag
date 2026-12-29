@@ -113,7 +113,7 @@ priv fn verify_release(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     assert toetag(s, ["add", "--empty"])?.starts_with("0 created ")
     assert toetag(s, ["status"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
     assert toetag(s, ["tag"])? == "1 toetag: some changes in .toetag/ are not released yet; run toetag version and commit, then tag v0.0.2"
-    assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n  changed package.blood\n")
+    assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n  changed CHANGELOG.md\n  changed README.md\n  deleted .toetag/")
     assert toetag(s, ["tag"])? == "1 toetag: there are changes that are not committed, such as README.md; commit them first"
     commit(s)?
     assert toetag(s, ["tag"])? == "0 created the tag v0.0.2; to release it, run git push origin v0.0.2"
@@ -185,6 +185,10 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     assert toetag(s, since)? == "1${passes_old[1..]}\n$NO_CHANGE"
     commit(s)?
     assert toetag(s, since)?.ends_with(NO_CHANGE)
+    // A change file that is only renamed is no new change.
+    git_out(s, ["mv", ".toetag/old.md", ".toetag/a.md"])?
+    assert toetag(s, since)?.ends_with(NO_CHANGE)
+    git_out(s, ["mv", ".toetag/a.md", ".toetag/old.md"])?
     // Neither a changed file nor another new file in `.toetag/` is a new change.
     put(s, ".toetag/old.md", "---\n---\n\nx\n")?
     put(s, ".toetag/README.md", "")?
@@ -301,7 +305,7 @@ priv fn verify_hostile(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     std.sys.Process.run(command_in(s, "", ["chmod", "775", "README.md"]))?
     commit(s)?
     let is_root = std.sys.Process.run(command_in(s, "", ["id", "-u"]))?.stdout.trim() == "0"
-    for (mode, folder, file) in [("555", ".toetag", ".toetag/a.md"), ("333", ".", "package.blood")] {
+    for (mode, folder, file) in [("555", ".toetag", ".toetag/a.md"), ("333", ".", "README.md")] {
         if is_root { break }
         std.sys.Process.run(command_in(s, "", ["chmod", mode.clone(), folder.clone()]))?
         let answer = toetag(s, ["version"])?

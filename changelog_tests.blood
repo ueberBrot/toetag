@@ -11,6 +11,7 @@ test "a section has the biggest changes first" {
         == "### Major Changes\n\n- Remove d.\n\n### Minor Changes\n\n- Add b.\n\n### Patch Changes\n\n- Fix a.\n- Fix c."
     assert render_changes([change(.Patch, "Fix a.\n\n- x\n  y"), Change { file: "b.md", bump: .None, text: "Tests." }, change(.Patch, "Fix c.")])
         == "### Patch Changes\n\n- Fix a.\n\n  - x\n    y\n\n- Fix c."
+    assert list_item("Run:\n\n\tmake") == "-   Run:\n\n    \tmake"
 }
 
 test "a new section comes first and the old ones stay" {
@@ -31,7 +32,12 @@ test "a new section comes first and the old ones stay" {
 
 test "a changelog that can't take the section says what to do" {
     assert added(.Some("# demo\n\n## 0.0.2\n\n- a\n"), "0.0.2", "- x")
-        == "CHANGELOG.md already has a section for 0.0.2; delete it, or correct the version in package.blood"
+        == "CHANGELOG.md already has a section for 0.0.2; if toetag version was stopped, restore the files with git, or else correct the version in package.blood"
+    for (old, title) in [
+        ("# demo\n\n## [0.0.1] - 2026-01-01\n", "[0.0.1] - 2026-01-01"), ("## v0.0.2\n", "v0.0.2"), ("---\ntitle: x\n---\n\n## 0.0.1\n", "title: x"),
+    ] {
+        assert added(.Some(old.clone()), "0.0.2", "- x") == "CHANGELOG.md has the heading $title, which is not a version; toetag needs headings such as ## 0.0.1"
+    }
     for open in ["```\n", "<!--\n", "~~~sh\n## 0.0.1\n"] {
         assert added(.Some("# demo\n\n$open"), "0.0.2", "- x")
             == "CHANGELOG.md has a code block or an HTML comment that does not end; close it"
@@ -50,8 +56,9 @@ test "the notes of a version end at the next version" {
 
 /// The text that `list_item` got.
 priv fn from_item(item: str) -> str {
-    let body = item.strip_prefix("-\n  ") ?? item[2..].clone()
-    body.replace("\n  ", "\n")
+    if (try item.strip_prefix("-\n  ")).ok() is .Some(body) { return body.replace("\n  ", "\n") }
+    if (try item.strip_prefix("-   ")).ok() is .Some(body) { return body.replace("\n    ", "\n") }
+    item[2..].clone().replace("\n  ", "\n")
 }
 
 test "each text survives the way into the changelog and back" {
@@ -71,8 +78,9 @@ test "each text survives the way into the changelog and back" {
 
 test "a text means the same in the changelog as on its own" {
     verify.property(seed: 6, trials: 5000) { mut t =>
-        // A tab reaches to the next tab stop, so behind the spaces of the list it is narrower.
-        let text = clean(draw_text(mut t).replace("\t", "    "))
+        let text = clean(draw_text(mut t))
+        // A tab means less in such an item, because its text starts in the third column.
+        if list_item(text).starts_with("-\n") { text = text.replace("\t", "    ") }
         if text.is_empty() { return true }
         // `md` adds line ends around tags that mean nothing, and not always the same ones.
         // The other items make each item a paragraph, as in the text on its own.

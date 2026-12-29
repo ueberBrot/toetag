@@ -42,10 +42,10 @@ To make a release, run `toetag version`, commit the result, and create the tag:
 ```console
 $ toetag version
 demo 0.0.1 -> 0.0.2
-  changed package.blood
   changed CHANGELOG.md
   changed README.md
   deleted .toetag/warm-island-walks.md
+  changed package.blood
 $ git add --all && git commit --quiet --message "Release 0.0.2"
 $ toetag tag
 created the tag v0.0.2; to release it, run git push origin v0.0.2
@@ -65,7 +65,7 @@ A change file has the name of the package, the bump and a text in Markdown:
 Fix the crash on empty input.
 ```
 
-You can edit it, or write it by hand. The name can be anything that ends with `.md`, except `README.md` and names that start with a dot.
+You can edit it, for example to add more lines, or write it by hand. The name can be anything that ends with `.md`, except `README.md` and names that start with a dot.
 
 ## Commands
 
@@ -137,6 +137,7 @@ Use the changelog as the text of a GitHub release, in a workflow that runs when 
 ## Limits
 
 - One package per repo. A `workspace.blood` is an error.
+- In `CHANGELOG.md`, each version must have a heading such as `## 0.0.1`.
 - No prerelease versions, such as `1.0.0-beta.1`.
 
 ## License

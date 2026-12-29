@@ -54,7 +54,7 @@ priv fn check_since(repo: Repo, package: Package, since: str)
         fail Error { message: "git finds no common commit with $since; fetch the full history (in GitHub Actions, set fetch-depth: 0)" }
     }
     let base = merge.trim()
-    let changed = git_text(root, ["diff", "--name-status", "--no-renames", "-z", base.clone(), "--"])?
+    let changed = git_text(root, ["diff", "--name-status", "--find-renames=100%", "-z", base.clone(), "--"])?
     let untracked = git_text(root, ["ls-files", "--others", "--exclude-standard", "-z"])?
     if !lacks_change(changed, untracked, std.path.relative(root, std.path.join(repo.dir, ".toetag"))) { return }
     // Not in the folder of the package: Git would use a repo that a stranger committed there, and
@@ -71,11 +71,18 @@ priv fn check_since(repo: Repo, package: Package, since: str)
 
 /// Whether there are changes outside of `folder`, but no new change file in it.
 ///
-/// `changed` is the output of `git diff --name-status -z`, and `untracked` that of `git ls-files -z`.
+/// `changed` is the output of `git diff --name-status --find-renames -z`, and `untracked` that of
+/// `git ls-files -z`.
 priv fn lacks_change(changed: str, untracked: str, folder: str) -> bool {
     let files: Vec<(bool, str)> = [(true, path.clone()) for path in untracked.split("\0") if !path.is_empty()]
     let fields = changed.split("\0")
-    for i in 0..fields.len() / 2 { files.push((fields[2 * i] == "A", fields[2 * i + 1].clone())) }
+    let i: u64 = 0
+    // Each file is its status and its path, and a renamed one has the old path in between.
+    while i + 1 < fields.len() {
+        if fields[i].starts_with("R") { i += 1 }
+        files.push((fields[i] == "A", fields[i + 1].clone()))
+        i += 2
+    }
     let outside = false
     for (is_new, path) in files {
         if (try path.strip_prefix("$folder/")).ok() is .Some(name) {

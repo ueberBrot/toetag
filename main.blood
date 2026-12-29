@@ -139,5 +139,5 @@ priv fn notes(repo: Repo, version: Option<str>) -> str needs { std.sys.Fs } fail
     let .Some(changelog) = read_file(repo, "CHANGELOG.md")? else {
         fail Error { message: "there is no CHANGELOG.md; toetag version creates it" }
     }
-    section_text(changelog, wanted) ?? fail Error { message: "CHANGELOG.md has no section for $wanted" }
+    section_text(changelog, wanted) ?? fail Error { message: "CHANGELOG.md has no section for \"$wanted\"" }
 }

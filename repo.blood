@@ -126,7 +126,8 @@ priv fn write_file(repo: Repo, name: str, text: Option<str>) needs { std.sys.Fs 
 /// Writes a change file with an unused name, and returns its path in the package.
 priv fn write_change(repo: Repo, content: str) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let folder = std.path.join(repo.dir, ".toetag")
-    if !has_folder(repo)? { std.sys.Fs.create_dir(folder)? }
+    // Another `toetag add` can create the folder at the same time.
+    if !has_folder(repo)? { std.sys.Fs.make_dir_all(folder)? }
     // `std` makes temporary names from the same number, so this needs no access to a clock or to
     // random numbers. It must differ on each branch, also for the same text.
     let (_, seed) = std.sys.Fs.temp_seed(".toetag")
