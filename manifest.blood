@@ -1,7 +1,7 @@
-/// Finds and changes the version in `package.blood`, `package.lock` and `README.md`.
+/// Finds and changes the version in `package.blood` and `README.md`.
 namespace toetag
 
-/// A package that a Blood file describes.
+/// A `Package` block in a Blood file.
 priv struct Entry {
     name: str
     version: str
@@ -12,16 +12,15 @@ priv struct Entry {
 /// A word or a sign in a line of a Blood file.
 priv struct Token { text: str, at: u64 }
 
-/// The `kind { .. }` blocks in `source` that have a name and a version, such as `Package`.
+/// The first `Package { .. }` block in `source` that has a name and a version.
 ///
 /// Only plain strings count: not `r"0.1.0"`, and nothing with `\` or `$`.
-priv fn entries(source: str, kind: str) -> Vec<Entry> {
+priv fn find_entry(source: str) -> Option<Entry> {
     let tokens = tokens_of(source)
-    let found: Vec<Entry> = []
     let i: u64 = 0
     while i < tokens.len() {
         i += 1
-        if tokens[i - 1].text != kind || !is_token(tokens, i, "{") { continue }
+        if tokens[i - 1].text != "Package" || !is_token(tokens, i, "{") { continue }
         let name: Option<str> = .None
         let version: Option<(str, u64)> = .None
         let depth: u64 = 1
@@ -38,12 +37,10 @@ priv fn entries(source: str, kind: str) -> Vec<Entry> {
             }
             at += 1
         }
-        if name is .Some(n) && version is .Some(v) {
-            found.push(Entry { name: n.clone(), version: v.0.clone(), at: v.1 })
-        }
+        if name is .Some(n) && version is .Some(v) { return .Some(Entry { name: n.clone(), version: v.0.clone(), at: v.1 }) }
         i = at
     }
-    found
+    .None
 }
 
 priv fn is_token(tokens: Vec<Token>, i: u64, text: str) -> bool { i < tokens.len() && tokens[i].text == text }
@@ -94,8 +91,7 @@ priv struct Package {
 }
 
 priv fn parse_package(source: str) -> Package fails { Error } {
-    let found = entries(source, "Package")
-    let .Some(entry) = found.get_view(0) else {
+    let .Some(entry) = find_entry(source) else {
         fail Error { message: "package.blood has no name and version; add name: \"my_package\" and version: \"0.0.0\"" }
     }
     if entry.name.is_empty() || entry.name.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '_' || b == '-' || b == '.' }) < entry.name.len() {
@@ -108,24 +104,6 @@ priv fn parse_package(source: str) -> Package fails { Error } {
         fail Error { message: "package.blood has the version ${entry.version}; toetag supports only versions such as 1.2.3" }
     }
     Package { name: entry.name.clone(), version, at: entry.at }
-}
-
-/// `package.lock` with the new version in the entry of `package` itself, if it has one.
-priv fn set_lock_version(source: str, package: Package, next: semver.Version) -> str fails { Error } {
-    let old = package.version.to_str()
-    let out = ""
-    let copied: u64 = 0
-    for entry in entries(source, "LockedDep") {
-        if entry.name != package.name { continue }
-        if entry.version != old {
-            fail Error { message: "package.lock has ${package.name} ${entry.version}, but package.blood has $old; make them equal" }
-        }
-        out.push(source[copied..entry.at])
-        out.push(next.to_str())
-        copied = entry.at + old.len()
-    }
-    out.push(source[copied..])
-    out
 }
 
 /// `README.md` with the new version in each install line of the current version of `package`.

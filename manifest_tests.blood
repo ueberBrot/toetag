@@ -83,31 +83,17 @@ test "no input makes the scan trap" {
         let (source, _) = draw_manifest(mut t)
         let from = source.floor_char_boundary(t.pick(source.len()))
         let cut = "${source[..from]}${t.utf8(6)}${source[from..]}"
-        for entry in entries(cut, "Package") {
-            if !cut[entry.at..].starts_with(entry.version) { return false }
-        }
-        true
+        find_entry(cut) is .None || find_entry(cut) is .Some(entry) && cut[entry.at..].starts_with(entry.version)
     }
 }
 
 test "blocks in blocks take linear time" {
     let source = "Package { name: \"demo\", version: \"0.1.0\", ${"Package{".repeat(200_000)}"
     assert parse_package(source)?.name == "demo"
-    assert entries("LockedDep{".repeat(200_000), "LockedDep").is_empty()
+    assert find_entry("Package{".repeat(200_000)) is .None
 }
 
 priv fn demo() -> Package { Package { name: "demo", version: semver.Version.new(0, 1, 0), at: 0 } }
-
-test "the lock changes only in the entry of the package itself" {
-    let lock = "Lock {\n  deps: [\n    LockedDep {\n      name: \"demo\"\n      version: \"0.1.0\"\n      deps: [\"verify\"]\n    }\n    LockedDep {\n      name: \"verify\"\n      version: \"0.1.0\"\n    }\n  ]\n}\n"
-    let next = semver.Version.new(0, 10, 0)
-    assert set_lock_version(lock, demo(), next)? == lock.replace("\"demo\"\n      version: \"0.1.0\"", "\"demo\"\n      version: \"0.10.0\"")
-    let others = lock.replace("\"demo\"", "\"demo.x\"")
-    assert set_lock_version(others, demo(), next)? == others
-    assert set_lock_version("", demo(), next)? == ""
-    let message = try { set_lock_version(lock.replace("0.1.0", "0.0.9"), demo(), next)? } catch { e => e.message }
-    assert message == "package.lock has demo 0.0.9, but package.blood has 0.1.0; make them equal"
-}
 
 priv fn readme(text: str) -> str {
     try { set_readme_version(text, demo(), semver.Version.new(0, 1, 10))? } catch { e => e.message }

@@ -42,7 +42,6 @@ priv fn read_package(repo: Repo) -> Package needs { std.sys.Fs } fails { Error, 
 priv fn read_files(repo: Repo) -> Files needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     Files {
         manifest: read_file(repo, "package.blood")? ?? "",
-        lock: read_file(repo, "package.lock")?,
         readme: read_file(repo, "README.md")?,
         changelog: read_file(repo, "CHANGELOG.md")?,
         changes: read_changes(repo)?,

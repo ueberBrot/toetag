@@ -4,7 +4,6 @@ namespace toetag
 /// What a release reads. A file that does not exist is `.None`.
 priv struct Files {
     manifest: str
-    lock: Option<str> = .None
     readme: Option<str> = .None
     changelog: Option<str> = .None
     /// The name and content of each change file.
@@ -48,10 +47,6 @@ priv fn plan(files: Files) -> Plan fails { Error } {
     if bump.is_some() {
         let changelog = add_section(files.changelog, package.name, next.to_str(), render_changes(changes))?
         edits.push(Edit { path: "CHANGELOG.md", old: files.changelog.clone(), new: .Some(changelog) })
-    }
-    if files.lock is .Some(old) {
-        let lock = set_lock_version(old, package, next)?
-        if lock != old { edits.push(Edit { path: "package.lock", old: .Some(old.clone()), new: .Some(lock) }) }
     }
     if files.readme is .Some(old) {
         let readme = set_readme_version(old, package, next)?

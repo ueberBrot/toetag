@@ -66,8 +66,8 @@ priv fn check_since(repo: Repo, package: Package, since: str)
     let old = git(root, ["cat-file", "blob", "$base:$manifest"])?
     if old.status == .Code(0) {
         // The old version can be one that `toetag` does not support.
-        let before = entries(old.stdout, "Package")
-        if before.is_empty() || before[0].version != package.version.to_str() { return }
+        let .Some(before) = find_entry(old.stdout) else { return }
+        if before.version != package.version.to_str() { return }
     }
     fail Error {
         message: "this branch has changes since $since, but no new file in .toetag/; run toetag add, or toetag add --empty if they need no release"
