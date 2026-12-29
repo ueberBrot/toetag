@@ -90,7 +90,7 @@ With `--since main`, it fails if your branch changed other files since it left `
 Uses the biggest bump of all change files. A minor bump turns `0.0.1` into `0.1.0`, and a major bump turns it into `1.0.0`. The command changes these files:
 
 - `package.blood`
-- `package.lock`, only the entry of the package itself
+- `package.lock`, only the entry of the package itself, if there is one
 - `README.md`, only the version in `github:<owner>/<package>@v<version>`
 - `CHANGELOG.md`, with a new section at the top
 
