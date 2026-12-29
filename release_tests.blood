@@ -99,7 +99,7 @@ test "a version that is too big says so" {
     assert plan_error(files) == "package.blood has the version 0.0.18446744073709551615, which is too big to raise"
 }
 
-/// Fails one time, at the change number `at` to a file.
+/// Fails one time, at the change number `n` to a file.
 priv layer FailOnce(n: u64): std.sys.Fs needs { std.sys.Fs } {
     let at: std.sync.Atomic<u64> = std.sync.Atomic.new(n)
     fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
@@ -113,6 +113,10 @@ priv layer FailOnce(n: u64): std.sys.Fs needs { std.sys.Fs } {
     fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
         count_down(at)?
         std.sys.Fs.rename_os(from, to)?
+    }
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        count_down(at)?
+        std.sys.Fs.write(path, bytes)?
     }
     fn remove(path: str) fails { std.sys.IoError } {
         count_down(at)?
@@ -129,7 +133,7 @@ test "a release that fails at any file changes nothing" {
     let failures: u64 = 0
     for n in 0..100 {
         provide { std.sys.MemFs } {
-            write_demo(demo_files([("a.md", PATCH), ("b.md", MINOR)]))?
+            write_demo(Files { changelog: .None, ..demo_files([("a.md", PATCH), ("b.md", MINOR)]) })?
             let before = snapshot()?
             let result = provide { FailOnce(n), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
             if result == "ok" { break }
@@ -138,8 +142,42 @@ test "a release that fails at any file changes nothing" {
             failures += 1
         }
     }
-    // Four files with three steps each, and two deleted files.
-    assert failures == 14
+    // Three changed files, a new file with three steps, and two deleted files.
+    assert failures == 8
+}
+
+/// Refuses to delete `b.md` and to write `a.md`.
+priv layer Locked: std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path.ends_with("b.md") { fail std.sys.io(.Denied, path) }
+        std.sys.Fs.remove(path)?
+    }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if (to.to_str() ?? "").ends_with("a.md") { fail std.sys.io(.Denied, "a.md") }
+        std.sys.Fs.rename_os(from, to)?
+    }
+    ..
+}
+
+test "a file that can't be restored does not stop the others" {
+    provide { std.sys.MemFs } {
+        let files = demo_files([("a.md", PATCH), ("b.md", MINOR)])
+        write_demo(files)?
+        let before = snapshot()?
+        let result = provide { Locked, std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
+        assert result == "/repo/.toetag/b.md: Permission denied; undoing the changes failed too, so restore these files with git: .toetag/a.md"
+        std.sys.write_text("/repo/.toetag/a.md", PATCH)?
+        assert snapshot()? == before
+    }
+}
+
+test "an add that fails leaves no file" {
+    provide { std.sys.MemFs } {
+        write_demo(demo_files([]))?
+        let result = provide { FailOnce(0), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Add { bump: .None, message: .None, empty: true }) }
+        assert result.ends_with("Permission denied")
+        assert std.sys.Fs.list("/repo/.toetag")?.is_empty()
+    }
 }
 
 test "a release that the checks refuse changes nothing" {

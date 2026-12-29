@@ -65,7 +65,7 @@ A change file has the name of the package, the bump and a text in Markdown:
 Fix the crash on empty input.
 ```
 
-You can edit it, or write it by hand. The name can be anything that ends with `.md`, except `README.md`.
+You can edit it, or write it by hand. The name can be anything that ends with `.md`, except `README.md` and names that start with a dot.
 
 ## Commands
 
@@ -98,17 +98,23 @@ Then it deletes the change files. If something is wrong, it changes nothing.
 
 ### `toetag tag`
 
-Creates the tag `v<version>` on the current commit. It refuses if:
-
-- Changes in `.toetag/` still wait for a release.
-- Some files are not committed.
-- The tag exists on another commit.
+Creates the tag `v<version>` on the current commit. It refuses if changes in `.toetag/` still wait for a release, if some files are not committed, or if the tag exists on another commit.
 
 ### `toetag notes [VERSION]`
 
 Prints the changelog section of a version, such as `0.0.2` or `v0.0.2`. Without a version, it takes the current one.
 
 ## In GitHub Actions
+
+If the workflow already installs Blood, this step installs `toetag`:
+
+```yaml
+- run: |
+    git clone --depth 1 --branch v<version> https://github.com/ueberBrot/toetag "$RUNNER_TEMP/toetag"
+    cd "$RUNNER_TEMP/toetag"
+    blood build --release -o toetag
+    echo "$PWD" >> "$GITHUB_PATH"
+```
 
 Check that each pull request has a change file:
 
@@ -119,7 +125,7 @@ Check that each pull request has a change file:
 - run: toetag status --since "origin/$GITHUB_BASE_REF"
 ```
 
-Use the changelog as the text of a GitHub release, in a workflow that runs when you push a tag:
+Use the changelog as the text of a GitHub release, in a workflow that runs when you push a tag. The job needs the permission `contents: write`:
 
 ```yaml
 - run: toetag notes "$GITHUB_REF_NAME" > notes.md

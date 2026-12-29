@@ -11,15 +11,26 @@ priv fn git(dir: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process 
 
 /// The output of a `git` command that must work.
 priv fn git_text(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    git_find(dir, args)? ?? fail Error { message: "git ${args[0]} failed" }
+}
+
+/// The output of a `git` command that ends with code 1 if it finds nothing.
+priv fn git_find(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } fails { Error, std.sys.IoError } {
     let out = git(dir, args)?
-    if out.status != .Code(0) { fail Error { message: "git ${args[0]} failed: ${out.stderr.trim()}" } }
-    out.stdout.clone()
+    match out.status {
+        .Code(0) => .Some(out.stdout.clone()),
+        .Code(1) => .None,
+        _ => {
+            let lines = [line.trim() for line in out.stderr.lines() if !line.trim_view().is_empty()]
+            fail Error { message: "git ${args[0]} failed: ${std.text.join(lines, " ")}" }
+        },
+    }
 }
 
 /// The commit that `name` points to, or `.None` if there is no such name.
 priv fn commit_of(dir: str, name: str) -> Option<str> needs { std.sys.Process } fails { Error, std.sys.IoError } {
-    let out = git(dir, ["rev-parse", "--verify", "--quiet", "$name^{commit}"])?
-    if out.status == .Code(0) { .Some(out.stdout.trim()) } else { .None }
+    let .Some(out) = git_find(dir, ["rev-parse", "--verify", "--quiet", "$name^{commit}"])? else { return .None }
+    .Some(out.trim())
 }
 
 /// The root folder of the Git repo.
@@ -34,20 +45,22 @@ priv fn check_since(repo: Repo, package: Package, since: str)
     fails { Error, std.sys.IoError }
 {
     let root = git_root(repo)?
-    // Git would read a name that starts with `-` as an option.
-    let found = if since.starts_with("-") { Option<str>.None } else { commit_of(root, since)? }
+    // Git would read `-x` as an option, and `^x` as all commits that are not in `x`.
+    let found = if since.starts_with("-") || since.starts_with("^") { Option<str>.None } else { commit_of(root, since)? }
     let .Some(tip) = found else {
         fail Error { message: "git does not know \"$since\"; use a branch, tag or commit that this clone has, such as origin/main" }
     }
-    let merge = git(root, ["merge-base", tip, "HEAD"])?
-    if merge.status != .Code(0) {
+    let .Some(merge) = git_find(root, ["merge-base", tip, "HEAD"])? else {
         fail Error { message: "git finds no common commit with $since; fetch the full history (in GitHub Actions, set fetch-depth: 0)" }
     }
-    let base = merge.stdout.trim()
-    let changed = git_text(root, ["diff", "--name-status", "--no-renames", "--no-relative", "--no-ext-diff", "-z", base.clone(), "--"])?
+    let base = merge.trim()
+    let changed = git_text(root, ["diff", "--name-status", "--no-renames", "-z", base.clone(), "--"])?
     let untracked = git_text(root, ["ls-files", "--others", "--exclude-standard", "-z"])?
     if !lacks_change(changed, untracked, std.path.relative(root, std.path.join(repo.dir, ".toetag"))) { return }
-    let old = git(repo.dir, ["show", "$base:./package.blood"])?
+    // Not in the folder of the package: Git would use a repo that a stranger committed there, and
+    // the settings of a repo can run commands.
+    let manifest = std.path.relative(root, std.path.join(repo.dir, "package.blood"))
+    let old = git(root, ["cat-file", "blob", "$base:$manifest"])?
     if old.status == .Code(0) && (try parse_package(old.stdout)).ok() is .Some(before) && before.version != package.version {
         return
     }
@@ -79,11 +92,11 @@ priv fn create_tag(repo: Repo, plan: Plan) -> str needs { std.sys.Process } fail
     let .Some(head) = commit_of(root, "HEAD")? else {
         fail Error { message: "this Git repo has no commit yet; commit the files first" }
     }
-    let old = commit_of(root, "refs/tags/$tag")?
-    if old == .Some(head.clone()) { return "$tag already exists on this commit" }
     if plan.next is .Some(next) {
         fail Error { message: "some changes in .toetag/ are not released yet; run toetag version and commit, then tag v$next" }
     }
+    let old = commit_of(root, "refs/tags/$tag")?
+    if old == .Some(head.clone()) { return "$tag already exists on this commit" }
     if old is .Some(commit) {
         fail Error { message: "$tag already exists on another commit, ${commit[..7]}; for a new release, run toetag add and toetag version" }
     }
