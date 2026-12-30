@@ -3,11 +3,12 @@ namespace toetag
 
 priv bundle System = { std.sys.Env, std.sys.Fs, std.sys.Process }
 
-/// Runs `command` for the package or workspace of the folder `start`.
-priv fn answer(command: Command, start: str) -> Answer needs { System } fails { Error, std.sys.IoError } {
+/// Runs `command` for the package or workspace of the folder `start`. An agent gave the options as
+/// JSON, so the errors name them in that way.
+priv fn answer(command: Command, start: str, by_agent: bool = false) -> Answer needs { System } fails { Error, std.sys.IoError } {
     let repo = find_repo(start)?
     match command {
-        .Add(args) => .Added(add(repo, start, args)?),
+        .Add(args) => .Added(add(repo, start, args, by_agent)?),
         .Status(args) => {
             let plan = plan(read_files(repo)?)?
             if args.since is .Some(name) { check_since(repo, plan.packages, name)? }
@@ -33,7 +34,7 @@ priv fn answer(command: Command, start: str) -> Answer needs { System } fails { 
     }
 }
 
-priv fn add(repo: Repo, start: str, args: AddArgs) -> ChangeState needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+priv fn add(repo: Repo, start: str, args: AddArgs, by_agent: bool) -> ChangeState needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     // The command line refuses this itself, but not `toetag mcp`.
     if args.empty && (!args.packages.is_empty() || args.bump.is_some()) {
         fail Error { message: "an empty change is for no package and has no bump; leave them out, or leave out empty" }
@@ -42,13 +43,16 @@ priv fn add(repo: Repo, start: str, args: AddArgs) -> ChangeState needs { std.sy
     let picks = if args.empty { [] } else { given_picks(packages, repo, start, args)? }
     let missing: Vec<str> = []
     if !args.empty {
-        if picks.is_empty() { missing.push("--package") } else if picks.any({ pick => pick.bump.is_none() }) { missing.push("--bump") }
-        if args.message.is_none() { missing.push("--message") }
+        if picks.is_empty() { missing.push(if by_agent { "packages" } else { "--package" }) } else if picks.any({ pick => pick.bump.is_none() }) { missing.push(if by_agent { "bump" } else { "--bump" }) }
+        if args.message.is_none() { missing.push(if by_agent { "message" } else { "--message" }) }
     }
     if !missing.is_empty() {
-        let example = if repo.workspace { "--package ${packages[releasable(packages)[0]].name}:patch" } else { "--bump patch" }
-        let empty = if missing.contains("--message") { "; or toetag add --empty, if the change needs no release" } else { "" }
-        fail Error { message: "${std.text.join(missing, " and ")} ${if missing.len() == 1 { "is" } else { "are" }} missing; for example, run toetag add $example --message \"What changed.\"$empty" }
+        let name = packages[releasable(packages)[0]].name
+        let example = if by_agent {
+            "call the add tool with {${if repo.workspace { "\"packages\":[{\"name\":\"$name\",\"bump\":\"patch\"}]" } else { "\"bump\":\"patch\"" }},\"message\":\"What changed.\"}"
+        } else { "run toetag add ${if repo.workspace { "--package $name:patch" } else { "--bump patch" }} --message \"What changed.\"" }
+        let empty = if args.message.is_none() { "; or toetag add --empty, if the change needs no release" } else { "" }
+        fail Error { message: "${std.text.join(missing, " and ")} ${if missing.len() == 1 { "is" } else { "are" }} missing; for example, $example$empty" }
     }
     check_picks(packages, picks)?
     let text = clean(args.message ?? "")
@@ -137,6 +141,6 @@ priv fn notes(repo: Repo, of: Option<str>) -> Answer needs { std.sys.Fs } fails 
         if is_named || !repo.workspace { return .Notes { state: NotesState { notes: [note] }, has_names: false } }
         notes.push(note)
     }
-    if notes.is_empty() { fail Error { message: "CHANGELOG.md has no section for \"${of ?? "the current version"}\"; use a version that it has, such as toetag notes 0.0.1" } }
+    if notes.is_empty() { fail Error { message: "CHANGELOG.md has no section for \"${of ?? "the current version"}\"; use a version that it has, such as 0.0.1" } }
     .Notes { state: NotesState { notes }, has_names: true }
 }

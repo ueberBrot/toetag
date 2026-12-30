@@ -395,7 +395,7 @@ test "notes prints one section" {
         for version in [Option<str>.None, .Some("0.0.1"), .Some("v0.0.1")] {
             assert said(.Notes(NotesArgs { of: version.clone() })) == "### Patch Changes\n\n- The first release."
         }
-        assert command(.Notes(NotesArgs { of: .Some("0.0.2") })) == "CHANGELOG.md has no section for \"0.0.2\"; use a version that it has, such as toetag notes 0.0.1"
+        assert command(.Notes(NotesArgs { of: .Some("0.0.2") })) == "CHANGELOG.md has no section for \"0.0.2\"; use a version that it has, such as 0.0.1"
         std.sys.Fs.remove("/repo/CHANGELOG.md")?
         assert command(.Notes(NotesArgs {})) == "there is no CHANGELOG.md; toetag version creates it"
     }
@@ -512,7 +512,7 @@ test "notes in a workspace name the packages" {
         ] {
             assert said(.Notes(NotesArgs { of: if of.is_empty() { .None } else { .Some(of.clone()) } })) == want
         }
-        assert command(.Notes(NotesArgs { of: .Some("b-v0.0.1") })) == "CHANGELOG.md has no section for \"b-v0.0.1\"; use a version that it has, such as toetag notes 0.0.1"
+        assert command(.Notes(NotesArgs { of: .Some("b-v0.0.1") })) == "CHANGELOG.md has no section for \"b-v0.0.1\"; use a version that it has, such as 0.0.1"
     }
 }
 

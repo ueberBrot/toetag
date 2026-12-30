@@ -206,7 +206,6 @@ test "an agent gets the same answers as the command line" {
         ("add", "{\"packages\":[{\"name\":\"a\",\"bump\":\"minor\"},{\"name\":\"b\"}],\"bump\":\"patch\",\"message\":\"Add a cache.\"}",
             .Add(AddArgs { packages: [Pick { name: "a", bump: .Some(.Minor) }, Pick { name: "b" }], bump: .Some(.Patch), message: .Some("Add a cache.") })),
         ("add", "{\"empty\":true}", .Add(AddArgs { empty: true })),
-        ("add", "{}", .Add(AddArgs {})),
         ("status", "{}", .Status(StatusArgs {})),
         ("status", "{\"since\":\"main\"}", .Status(StatusArgs { since: .Some("main") })),
         ("pre_enter", "{\"name\":\"rc\"}", .Pre { command: .Enter(EnterArgs { name: "rc" }) }),
@@ -240,7 +239,7 @@ test "an agent gets the same answers as the command line" {
             assert reply.id == .Some(i + 1)
             let .Some(result) = reply.result else { assert false; return }
             let text = result.content[0].text
-            if result.is_error == .Some(true) { assert "1 ${json_of_error(text)}" == want[i] } else {
+            if result.is_error == .Some(true) { assert "1 ${json_of_error(text)}" == for_agents(want[i]) } else {
                 assert "0 $text" == want[i]
                 assert result.structured_content == .Some(std.json.decode<std.json.Value>(text)?)
             }
@@ -273,6 +272,33 @@ priv struct ListedTool { name: str, description: str, annotations: Hints }
 @derive(Copy, std.Json)
 @std.Json(rename_all: "camelCase")
 priv struct Hints { read_only_hint: bool, destructive_hint: Option<bool> }
+
+test "the errors for agents name the tools and their arguments" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
+        write_demo(Files { pre: .None, ..three_packages() })?
+        let cases: Vec<(str, str, str)> = [
+            ("add", "{}", """
+                packages and message are missing; for example, call the add tool with {"packages":[{"name":"a","bump":"patch"}],"message":"What changed."}; or the add tool with empty, if the change needs no release
+                """),
+            ("add", "{\"packages\":[{\"name\":\"a\"}],\"message\":\"x\"}", """
+                bump is missing; for example, call the add tool with {"packages":[{"name":"a","bump":"patch"}],"message":"What changed."}
+                """),
+            ("add", "{\"bump\":\"huge\"}", "the arguments are not valid: field `bump`: expected patch, minor, major, found Token.Str at 1:9 (byte 8); see the schema of the tool"),
+            ("add", "{\"packages\":[{\"name\":\"a\",\"bump\":1}]}", "the arguments are not valid: field `bump`: expected patch, minor, major, found Token.Number at 1:33 (byte 32); see the schema of the tool"),
+            ("version", "{\"nope\":1}", "the arguments are not valid: "),
+            ("notes", "{}", "there is no CHANGELOG.md; the version tool creates it"),
+            ("pre_exit", "{}", "there are no pre-releases to end; the pre_enter tool starts them"),
+        ]
+        for (tool, arguments, want) in cases {
+            let .Some(result) = std.json.decode<Reply>(served([HELLO, call(1, tool, arguments)])?[1])?.result else { assert false; return }
+            assert result.is_error == .Some(true)
+            if want.ends_with(": ") { assert result.content[0].text.starts_with(want) } else { assert result.content[0].text == want }
+        }
+    }
+    assert for_agents("run toetag version and commit, then toetag tag") == "call the version tool and commit, then the tag tool"
+    assert for_agents("run toetag add, or toetag add --empty if they need no release") == "call the add tool, or the add tool with empty if they need no release"
+    assert for_agents("choose a name for toetag pre enter; toetag reads files up to 16 MiB") == "choose a name for the pre_enter tool; toetag reads files up to 16 MiB"
+}
 
 test "wrong calls get an error, and the server goes on" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {

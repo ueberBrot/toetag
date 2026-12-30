@@ -67,8 +67,8 @@ impl cli.Value for Pick {
 @derive(cli.Command, std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct AddArgs {
-    /// A package that changes, in a workspace. Can be used more than once, each time with its own bump
-    @cli.Command(short: "p", long: "package", value_name: "NAME[:BUMP]", conflicts: "empty")
+    /// The packages that change, in a workspace. Each can have its own bump
+    @cli.Command(help: "A package that changes, in a workspace. Can be used more than once, each time with its own bump", short: "p", long: "package", value_name: "NAME[:BUMP]", conflicts: "empty")
     packages: Vec<Pick> = []
     /// How far the change raises the version of each package without a bump of its own
     @cli.Command(short: "b")

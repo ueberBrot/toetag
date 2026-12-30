@@ -18,7 +18,12 @@ priv fn typed(files: Files, given: AddArgs, keys: str) -> str fails { std.sys.Io
         std.sys.Stdio.Capture.feed_text(keys)
         let path = "/repo/.toetag/amber-acorn-arrives.md"
         try { run(Args { json: false, command: .Add(given.clone()) }, "/repo")? } catch {
-            Error { message } => return if std.sys.Fs.exists(path)? { "wrote a file" } else { message },
+            Error { message } => {
+                // The error starts on its own line, and below the question.
+                let screen = std.sys.Stdio.Capture.stderr_text()?.replace("\u{1b}[?2004l\u{1b}[?25h", "")
+                assert screen.is_empty() || screen.ends_with("\r\n") && !screen.ends_with("\r\n\r\n")
+                return if std.sys.Fs.exists(path)? { "wrote a file" } else { message }
+            },
             std.sys.IoError { .. } => return "io",
         }
         // The answer is the only thing on standard output.

@@ -34,7 +34,7 @@ priv fn read_answer(out: std.sys.Output, command: str) -> Option<str> fails { Er
         _ => {
             let lines = [line.trim() for line in out.stderr.lines() if !line.trim_view().is_empty()]
             if lines.is_empty() { return .None }
-            fail Error { message: "git $command failed: ${std.text.join(lines, " ")}; correct that, then run toetag again" }
+            fail Error { message: "git $command failed: ${std.text.join(lines, " ")}; correct that, then try again" }
         },
     }
 }

@@ -24,13 +24,22 @@ priv fn serve(start: str) needs { System, std.sys.Stdio } fails { Error, std.sys
 /// The answer is the same JSON that the command prints with `--json`.
 priv fn call_tool(call: mcp.Tool.Call, start: str) -> mcp.Tool.Result needs { System } {
     try {
-        let json = json_of(answer(command_of(call)?, start)?)
+        let json = json_of(answer(command_of(call)?, start, true)?)
         mcp.Tool.Result { content: [.Text(json.clone())], structured: .Some(mcp.JsonObject.parse(json)?) }
     } catch {
         std.sys.IoError { kind, path } => mcp.Tool.Result.error("${std.sys.io(kind, path)}${remedy(kind)}"),
-        Error { message } => mcp.Tool.Result.error(message),
+        Error { message } => mcp.Tool.Result.error(for_agents(message)),
         mcp.Error { message, .. } => mcp.Tool.Result.error(message),
     }
+}
+
+/// `message` with the names of the tools instead of the commands.
+priv fn for_agents(message: str) -> str {
+    let text = message.replace("toetag add --empty", "toetag add with empty")
+    for (command, tool) in [("add", "add"), ("version", "version"), ("tag", "tag"), ("pre enter", "pre_enter"), ("pre exit", "pre_exit")] {
+        text = text.replace("run toetag $command", "call the $tool tool").replace("toetag $command", "the $tool tool")
+    }
+    text
 }
 
 /// The command of a call. `mcp` refuses names that are not in the catalog.
@@ -47,7 +56,13 @@ priv fn command_of(call: mcp.Tool.Call) -> Command fails { Error } {
 }
 
 priv fn arguments<T: std.Json>(call: mcp.Tool.Call) -> T fails { Error } {
-    try { call.decode<T>()? } catch { e => fail Error { message: "the arguments are not valid: ${e.format_in(call.arguments_raw)}; see the schema of the tool" } }
+    try { call.decode<T>()? } catch {
+        e => {
+            // Without this, it names only the type.
+            let expected = if e.expected == "Bump" { std.text.join(Bump.choices(), ", ") } else { e.expected.clone() }
+            fail Error { message: "the arguments are not valid: ${(std.json.Bad { expected, ..e }).format_in(call.arguments_raw)}; see the schema of the tool" }
+        },
+    }
 }
 
 priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {

@@ -25,6 +25,8 @@ priv fn complete(repo: Repo, start: str, given: AddArgs, look: Look) -> AddArgs
     defer { let _ = try std.sys.Stdio.write_err_bytes("\u{1b}[?2004l\u{1b}[?25h") }
 
     let screen = Screen { look }
+    // After an error, the next text starts on its own line.
+    defer { if screen.lines > 0 { let _ = try std.sys.Stdio.write_err_bytes("\r\n") } }
     if args.packages.is_empty() {
         let all = releasable(packages)
         // Without Git, no package comes first.
