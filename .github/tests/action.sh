@@ -218,6 +218,13 @@ check 'without changes, the pull request closes' "$code $out $(state '.pulls | m
 work change c demo patch 'Fix c.'
 run push
 check 'and the next change opens a new one' "$code $(state '.pulls | map("\(.state) \(.title)") | join(",")')" '0 closed Release v0.1.0,open Release v0.0.2'
+work change e demo minor 'Add e.'
+echo 'PATCH /repos/me/demo/git/refs' >"$temp/state.fail"
+run push
+check 'a branch that GitHub does not update gets a successor' "$code $(state '.pulls | map("\(.state) \(.title)") | join(",")')" '0 closed Release v0.1.0,closed Release v0.0.2,open Release v0.1.0'
+check 'on top of main' "$(repo log --format=%s main..toetag/release-main)" 'Release v0.1.0'
+work rm .toetag/e.md
+run push
 work change d demo patch 'Fix d.'
 merge
 run push

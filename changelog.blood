@@ -124,17 +124,19 @@ priv fn list_item(raw: str) -> str {
 /// `text` with a `\` in front of a `[x]` that would be a checkbox at the start of an item.
 priv fn without_checkbox(text: str) -> str {
     let at: u64 = 0
+    let after_blank = true
     while at < text.len() {
         let next = line_end(text, at)
         let start = text.skip_bytes(at, { b => b == ' ' || b == '\t' })
-        // The first line can be a code block.
-        if at == 0 && (start > 3 || text[..start].contains("\t")) { break }
+        // At the start or below a blank line, this is a code block.
+        if after_blank && (start - at > 3 || text[at..start].contains("\t")) { break }
         let line: view str = text[start..std.num.max(start, next)]
         if ["[ ]", "[x]", "[X]"].any({ box => line.starts_with(box) }) && (line.len() == 3 || std.text.is_ascii_space(line.byte(3))) {
             return "${text[..start]}\\${text[start..]}"
         }
         // The targets of links, such as `[a]: https://a.example`, are not a part of the item.
         if !line.trim_view().is_empty() && !(line.starts_with("[") && line.contains("]:")) { break }
+        after_blank = line.trim_view().is_empty()
         at = next
     }
     text.clone()

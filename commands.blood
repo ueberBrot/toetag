@@ -7,12 +7,15 @@ priv bundle System = { std.sys.Env, std.sys.Fs, std.sys.Process }
 /// JSON, so the errors name them in that way.
 priv fn answer(command: Command, start: str, by_agent: bool = false) -> Answer needs { System } fails { Error, std.sys.IoError } {
     let repo = find_repo(start)?
-    // Another one at the same time could undo half of this release.
-    if command is .Version | .Pre && has_folder(repo)? {
+    // Two of them at the same time could each undo half of the other one.
+    if command is .Version(VersionArgs { dry_run: false }) | .Pre && has_folder(repo)? {
         let folder = std.sys.Fs.open(std.path.join(repo.dir, ".toetag"), .Read)?
         defer std.sys.Fs.close_quiet(move folder)
         // Some network disks have no locks. There, it goes on without one.
-        let _ = try { std.sys.Fs.lock(folder, .Exclusive)?; true } catch { std.sys.IoError { .. } => false }
+        let _ = try { std.sys.Fs.lock(folder, .ExclusiveNonBlocking)?; true } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => fail Error { message: "another toetag changes this repo right now; wait until it is done, then try again" },
+            std.sys.IoError { .. } => false,
+        }
         return answer_in(repo, command, start, by_agent)?
     }
     answer_in(repo, command, start, by_agent)?

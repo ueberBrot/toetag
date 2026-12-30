@@ -54,7 +54,7 @@ test "add asks for the packages, their bumps and the text" {
         ("\r \r\r\r  \r\x15ä🎉\x7f\r\r", "---\n\"a\": patch\n---\n\nä\n"),
         // Pasted lines are one text. A tab and other keys do nothing.
         ("\t\u{1b}[C\u{1b}x\u{1b}[[A \r\r\u{1b}[200~One.\r\n\r\n- two\r\u{1b}[201~\r\r", "---\n\"a\": patch\n---\n\nOne.\n\n- two\n"),
-        (" \r\rx\rno\r", CANCELLED), (" \r\rx\r\x03", CANCELLED), (" \r\r\u{1b}[200~x\x03", CANCELLED), (" \r\rx\u{1b}\x03\r", CANCELLED), ("\x04", CANCELLED), ("", CANCELLED), (" \r\rx", CANCELLED),
+        (" \r\rx\rno\r", CANCELLED), (" \r\rx\r\x03", CANCELLED), (" \r\r\u{1b}[200~x\x03", CANCELLED), (" \r\rx\u{1b}\x03\r", CANCELLED), (" \r\rx\u{1b}[1\x03", CANCELLED), ("\x04", CANCELLED), ("", CANCELLED), (" \r\rx", CANCELLED),
     ]
     for (keys, want) in cases { assert typed(three_packages(), AddArgs {}, keys)? == want }
 }

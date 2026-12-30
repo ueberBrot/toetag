@@ -317,19 +317,19 @@ priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     assert !std.sys.Fs.exists("${s.dir}/lä/attacked")?
 }
 
-/// Two releases at the same time: the second one waits for the first one.
-priv fn verify_lock(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+/// Two releases at the same time.
+priv fn verify_lock(s: Sandbox) needs { World } fails { std.sys.IoError } {
     assert toetag(s, ["add", "-b", "patch", "-m", "Fix it."])?.starts_with("0 ")
     let folder = std.sys.Fs.open("${s.dir}/.toetag", .Read)?
     defer std.sys.Fs.close_quiet(move folder)
     std.sys.Fs.lock(folder, .Exclusive)?
-    std.sys.Process.run(command_in(s, "", ["sh", "-c", "\"$0\" version >out 2>&1 & sleep 0.5", s.program.clone()]))?
-    assert !std.sys.Fs.exists("${s.dir}/CHANGELOG.md")?
-    // The others do not wait.
-    assert toetag(s, ["status"])?.starts_with("0 demo 0.0.1 -> 0.0.2")
+    let commands: Vec<Vec<str>> = [["version"], ["pre", "enter", "rc"], ["pre", "exit"]]
+    for command in commands { assert toetag(s, command)? == "1 toetag: another toetag changes this repo right now; wait until it is done, then try again" }
+    // The others change nothing there.
+    let commands: Vec<Vec<str>> = [["status"], ["version", "--dry-run"]]
+    for command in commands { assert toetag(s, command)?.starts_with("0 demo 0.0.1 -> 0.0.2\n") }
     std.sys.Fs.lock(folder, .Unlock)?
-    std.sys.Process.run(command_in(s, "", ["sh", "-c", "until grep -q deleted out; do sleep 0.05; done"]))?
-    assert toetag(s, ["status"])?.starts_with("0 demo 0.0.2,")
+    assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
 }
 
 /// Turns the repo into a workspace: `lib/b` uses `lib/a`.

@@ -85,7 +85,7 @@ priv fn from_item(item: str) -> str {
 
 test "the start of a text keeps its meaning" {
     for (text, item) in [
-        ("[x] Add y.", "- \\[x] Add y."), ("[ ]", "- \\[ ]"), ("[X]\ty", "-   \\[X]\ty"), ("[x](y)", "- [x](y)"), ("[a] b", "- [a] b"), ("[x]", "- \\[x]"), ("[a]: b\n[x] c", "- [a]: b\n  \\[x] c"), ("a\n[x] b", "- a\n  [x] b"),
+        ("[x] Add y.", "- \\[x] Add y."), ("[ ]", "- \\[ ]"), ("[X]\ty", "-   \\[X]\ty"), ("[x](y)", "- [x](y)"), ("[a] b", "- [a] b"), ("[x]", "- \\[x]"), ("[a]: b\n[x] c", "- [a]: b\n  \\[x] c"), ("a\n[x] b", "- a\n  [x] b"), ("[a]: b\n\n    [ ] c", "- [a]: b\n\n      [ ] c"),
         (" Fix a.", "- Fix a."), ("  - a\n    - b\n\n  - c", "-\n    - a\n      - b\n\n    - c"), ("    code", "-\n      code"), (" a\nb", "-\n   a\n  b"),
     ] {
         assert list_item(text) == item

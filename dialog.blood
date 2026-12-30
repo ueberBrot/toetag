@@ -355,7 +355,11 @@ priv fn read_escape(input: [u8], at: u64) -> Option<(Key, u64)> {
     }
     // The console of Linux has F1 as `ESC [ [ A`.
     let end = at + if at + 2 < input.len() && input[at + 2] == '[' { 3 } else { 2 }
-    while end < input.len() && (input[end] < 0x40 || input[end] > 0x7e) { end += 1 }
+    while end < input.len() && (input[end] < 0x40 || input[end] > 0x7e) {
+        // A person pressed ESC, `[` and then this key.
+        if input[end] < 0x20 { return .Some((.Other, end)) }
+        end += 1
+    }
     if end >= input.len() { return .None }
     let name = std.text.from_utf8_lossy(input[at + 2..end + 1])
     let key: Key = match name { "A" => .Up, "B" => .Down, "200~" => return read_paste(input, end + 1), _ => .Other }

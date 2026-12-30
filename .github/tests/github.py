@@ -70,6 +70,9 @@ def answer(method, path, query, body, state):
         assert body["force"] is True
         git("update-ref", "refs/" + found[1], body["sha"])
         return 200, {}
+    if (found := re.fullmatch(f"{REPO}/git/refs/(.+)", path)) and method == "DELETE":
+        git("update-ref", "-d", "refs/" + found[1])
+        return 204, None
     if path == f"{REPO}/pulls" and method == "GET":
         pulls = [p for p in state["pulls"] if p["state"] == "open" and f"{p['owner']}:{p['head']}" == query["head"] and p["base"] == query["base"]]
         return 200, pulls

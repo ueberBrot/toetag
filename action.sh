@@ -70,10 +70,13 @@ commit_changes() {
 	commit=$(github api "$repo/git/commits" -f "message=$title" -f "tree=$tree" -f "parents[]=$head" --jq .sha)
 	# In one step, because GitHub closes a pull request without a commit.
 	if [ -n "$old" ]; then
-		github api -X PATCH "$repo/git/refs/heads/$branch" -f "sha=$commit" -F force=true --silent
-	else
-		github api "$repo/git/refs" -f "ref=refs/heads/$branch" -f "sha=$commit" --silent
+		if github api -X PATCH "$repo/git/refs/heads/$branch" -f "sha=$commit" -F force=true --silent; then return; fi
+		# If a workflow file changed on the way, GitHub can refuse this for the token of a workflow.
+		say "GitHub did not update the branch $branch, so a new one with a new pull request takes its place"
+		close_pull_request
+		github api -X DELETE "$repo/git/refs/heads/$branch" --silent
 	fi
+	github api "$repo/git/refs" -f "ref=refs/heads/$branch" -f "sha=$commit" --silent
 }
 
 # The number of the open pull request, or nothing. With the owner in `head`, one from a fork can't
@@ -110,13 +113,13 @@ open_pull_request() {
 	fi
 }
 
-# Without this, somebody could still merge a release of changes that are not there any more.
+# So that nobody can merge a release that is not up to date.
 close_pull_request() {
 	local number
 	number=$(find_pull_request)
 	[ -n "$number" ] || return 0
 	github api -X PATCH "$repo/pulls/$number" -f state=closed --silent
-	say "closed the pull request $number, because no change waits for a release"
+	say "closed the pull request $number"
 }
 
 # A run for an old commit must not touch the pull request. The run for the newest one does it.
@@ -195,7 +198,7 @@ release() {
 				printf '::warning::%s has no tag. If its run stopped or was canceled, run it again. If you merged its pull request before this action added the newest changes, the next release creates it or replaces it.\n' "$tag"
 		done
 		if ! is_newest; then
-			say "there is a newer commit on $GITHUB_REF_NAME, and its run updates the pull request"
+			say "there is a newer commit on $GITHUB_REF_NAME, and its run updates the pull request; if it has no run, start this workflow by hand"
 			output next nothing
 			return
 		fi
@@ -215,8 +218,8 @@ release() {
 		tags="$tags $tag"
 	done
 	tags=${tags# }
-	if is_newest; then close_pull_request; fi
 	if [ -z "$tags" ]; then
+		if is_newest; then close_pull_request; fi
 		say 'there is nothing to release'
 		output next nothing
 		return

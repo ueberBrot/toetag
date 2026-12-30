@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -20,6 +21,7 @@ jobs:
   # program that it builds here, so that the first release needs no earlier one.
   plan:
     name: See what is next
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -99,7 +101,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
-      pull-requests: read
     env:
       MACOS_ARM64: ${{ needs.build.outputs.macos-arm64 }}
       LINUX_ARM64: ${{ needs.build.outputs.linux-arm64 }}

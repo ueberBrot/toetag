@@ -11,7 +11,7 @@ inputs:
     description: With false, the action creates no release. The output `next` says if one is due, so that other jobs can build its files first.
     default: "true"
   files:
-    description: Files for the GitHub release, one path or pattern in each line, from the root folder of the repo. The release becomes public when all of them are there.
+    description: Files for the GitHub release, one path or pattern in each line, from the root folder of the repo. The release becomes public when all of them are there. This works only if a release has a single tag.
     default: ""
   version-script:
     description: Shell commands to run after `toetag version`, for example to change the version in other files.
