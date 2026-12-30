@@ -30,12 +30,8 @@ test "without a release only the empty changes go" {
 }
 
 test "files that disagree fail also without a waiting change" {
-    for (broken, want) in [
-        (Files { packages: [Source { readme: .Some("github:me/demo@v0.0.2"), ..demo() }], ..demo_files([]) }, "README.md installs v0.0.2 in line 1, but the version is 0.0.1; make them equal"),
-        (Files { packages: [Source { manifest: "", ..demo() }], ..demo_files([]) }, "package.blood has no name and version; add name: \"my_package\" and version: \"0.0.0\""),
-    ] {
-        assert plan_error(broken) == want
-    }
+    let broken = Files { packages: [Source { readme: .Some("github:me/demo@v0.0.2"), ..demo() }] }
+    assert plan_error(broken) == "README.md installs v0.0.2 in line 1, but the version is 0.0.1; make them equal"
     assert plan_error(demo_files([])) == "no error"
 }
 

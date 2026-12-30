@@ -11,8 +11,8 @@ priv fn applied(files: Files, edits: Vec<Edit>) -> Files {
     for edit in edits {
         for i in 0..out.packages.len() {
             let dir = out.packages[i].dir.clone()
-            if edit.path == file_of(dir, "package.blood") { out.packages[i].manifest = edit.new.clone() ?? "" }
-            if edit.path == file_of(dir, "CHANGELOG.md") { out.packages[i].changelog = edit.new.clone() }
+            if edit.path == std.path.join(dir, "package.blood") { out.packages[i].manifest = edit.new.clone() ?? "" }
+            if edit.path == std.path.join(dir, "CHANGELOG.md") { out.packages[i].changelog = edit.new.clone() }
         }
         if edit.path == PRE { out.pre = edit.new.clone() }
         if edit.new is .None { out.changes.retain({ change => edit.path != ".toetag/${change.0}" }) }

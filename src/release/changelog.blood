@@ -86,7 +86,7 @@ const KEPT_TEXTS: str = "CHANGELOG.md has the texts of deleted files that git do
 /// Fails if the first section is not a version, or a newer one than `package.blood` has.
 priv fn check_newest(package: Package) fails { Error } {
     let version = package.version ?? return
-    let path = file_of(package.dir, "CHANGELOG.md")
+    let path = std.path.join(package.dir, "CHANGELOG.md")
     let changelog = package.files.changelog ?? return
     let search = search_section(changelog, .None)
     let .Some(first) = search.found else {
@@ -97,7 +97,7 @@ priv fn check_newest(package: Package) fails { Error } {
         _ => fail Error { message: "$path has the heading ${first.title}, which is not a version; toetag needs headings such as ## 0.0.1" },
     }
     if newest > version {
-        fail Error { message: "$path has $newest, but ${file_of(package.dir, "package.blood")} has $version; if toetag version was stopped, restore the files with git ($KEPT_TEXTS), or else make the versions equal" }
+        fail Error { message: "$path has $newest, but ${std.path.join(package.dir, "package.blood")} has $version; if toetag version was stopped, restore the files with git ($KEPT_TEXTS), or else make the versions equal" }
     }
 }
 
@@ -167,10 +167,10 @@ priv fn without_indent(text: str) -> str {
 
 /// The changelog of `package` with a new section above the others.
 priv fn add_section(package: Package, version: str, text: str) -> str fails { Error } {
-    let path = file_of(package.dir, "CHANGELOG.md")
+    let path = std.path.join(package.dir, "CHANGELOG.md")
     let old = package.files.changelog ?? ""
     if section_text(old, version).is_some() {
-        fail Error { message: "$path already has a section for $version; delete it, or correct the version in ${file_of(package.dir, "package.blood")}" }
+        fail Error { message: "$path already has a section for $version; delete it, or correct the version in ${std.path.join(package.dir, "package.blood")}" }
     }
     let section = "## $version\n\n$text\n"
     if old.trim_view().is_empty() { return "# ${package.name}\n\n$section" }

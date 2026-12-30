@@ -45,9 +45,9 @@ priv fn write_demo(files: Files) needs { std.sys.Fs } fails { std.sys.IoError } 
     if files.workspace { std.sys.write_text("/repo/workspace.blood", "Workspace { members: [\"**\"] }")? }
     for package in files.packages {
         std.sys.Fs.make_dir_all(std.path.join("/repo", package.dir))?
-        std.sys.write_text("/repo/${file_of(package.dir, "package.blood")}", package.manifest)?
+        std.sys.write_text("/repo/${std.path.join(package.dir, "package.blood")}", package.manifest)?
         for (name, text) in [("README.md", package.readme.clone()), ("CHANGELOG.md", package.changelog.clone())] {
-            if text is .Some(content) { std.sys.write_text("/repo/${file_of(package.dir, name)}", content)? }
+            if text is .Some(content) { std.sys.write_text("/repo/${std.path.join(package.dir, name)}", content)? }
         }
     }
     for (path, text) in [("README.md", files.readme.clone()), (SETTINGS, files.settings.clone()), (PRE, files.pre.clone())] {

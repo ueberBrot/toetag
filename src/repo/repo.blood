@@ -43,9 +43,9 @@ priv fn read_sources(repo: Repo) -> Vec<Source> needs { std.sys.Fs } fails { Err
     for dir in dirs {
         sources.push(Source {
             dir: dir.clone(),
-            manifest: read_file(repo, file_of(dir, "package.blood"))? ?? "",
-            readme: read_file(repo, file_of(dir, "README.md"))?,
-            changelog: read_file(repo, file_of(dir, "CHANGELOG.md"))?,
+            manifest: read_file(repo, std.path.join(dir, "package.blood"))? ?? "",
+            readme: read_file(repo, std.path.join(dir, "README.md"))?,
+            changelog: read_file(repo, std.path.join(dir, "CHANGELOG.md"))?,
         })
     }
     sources

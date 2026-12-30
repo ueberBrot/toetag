@@ -140,7 +140,7 @@ priv fn check_packages(change: Change, files: Files, packages: Vec<Package>) -> 
             fail Error { message: "$path is for the package \"$name\", but $have; correct the name" }
         }
         if packages[i].version.is_none() {
-            fail Error { message: "$path is for the package \"$name\", which has no version; add version: \"0.0.0\" to ${file_of(packages[i].dir, "package.blood")}" }
+            fail Error { message: "$path is for the package \"$name\", which has no version; add version: \"0.0.0\" to ${std.path.join(packages[i].dir, "package.blood")}" }
         }
         if packages[i].ignored { ignored += 1 }
     }
@@ -217,9 +217,9 @@ priv fn make_edits(
             if names.is_empty() { NO_CHANGES } else { "### Patch Changes\n\n- Updated dependencies: ${std.text.join(names, ", ")}" }
         }
         let changelog = add_section(packages[i], next.to_str(), text)?
-        edits.push(Edit { path: file_of(packages[i].dir, "CHANGELOG.md"), old: packages[i].files.changelog.clone(), new: .Some(changelog) })
+        edits.push(Edit { path: std.path.join(packages[i].dir, "CHANGELOG.md"), old: packages[i].files.changelog.clone(), new: .Some(changelog) })
     }
-    let readmes = [(file_of(package.dir, "README.md"), package.files.readme.clone() ?? continue) for package in packages]
+    let readmes = [(std.path.join(package.dir, "README.md"), package.files.readme.clone() ?? continue) for package in packages]
     if files.readme is .Some(text) { readmes.push(("README.md", text.clone())) }
     let texts = update_readmes(readmes, packages, files.folder, one_tag, mut note)?
     for i in 0..readmes.len() {
@@ -230,8 +230,9 @@ priv fn make_edits(
     for package in packages {
         let next = package.next.clone() ?? continue
         let old = package.version.clone() ?? continue
-        let manifest = splice(package.files.manifest, package.at, old.formatted_len(), next.to_str())
-        edits.push(Edit { path: file_of(package.dir, "package.blood"), old: .Some(package.files.manifest.clone()), new: .Some(manifest) })
+        let source = package.files.manifest
+        let manifest = "${source[..package.at]}$next${source[package.at + old.formatted_len()..]}"
+        edits.push(Edit { path: std.path.join(package.dir, "package.blood"), old: .Some(package.files.manifest.clone()), new: .Some(manifest) })
     }
     edits
 }
