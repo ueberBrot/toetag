@@ -29,6 +29,8 @@ pub enum Command {
     Notes(NotesArgs)
     @cli.Command(help: "Start or end pre-releases, such as 1.0.0-rc.0\n\nFor example:\ntoetag pre enter rc")
     Pre { command: PreCommand }
+    @cli.Command(help: "Set up the GitHub action, which checks pull requests and makes releases\n\nWrites .github/workflows/release.yml for this version of toetag, and says which steps are left. It changes no other file and no settings, and never pushes. The commit of the action comes from github.com.\n\nFor example:\ntoetag init")
+    Init(InitArgs)
     @cli.Command(help: "Let an agent use these commands through MCP, on standard input and output\n\nFor example:\nclaude mcp add toetag -- toetag mcp")
     Mcp
     @cli.Command(help: "Replace this program with the latest stable release\n\nFor example:\ntoetag upgrade")
@@ -94,6 +96,13 @@ pub struct StatusArgs {
 @std.Json(deny_unknown_fields)
 pub struct VersionArgs {
     /// Change nothing, and show what a release would do
+    dry_run: bool = false
+}
+
+@derive(Copy, cli.Command, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct InitArgs {
+    /// Create nothing, and show the workflow
     dry_run: bool = false
 }
 

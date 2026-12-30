@@ -53,6 +53,7 @@ test "an agent gets the same answers as the command line" {
         ("tag", "{}", .Tag(TagArgs {})),
         ("tag", "{\"list\":true}", .Tag(TagArgs { list: true })),
         ("tag", "{\"dry_run\":true}", .Tag(TagArgs { dry_run: true })),
+        ("init", "{\"dry_run\":true}", .Init(InitArgs { dry_run: true })),
     ]
     let want: Vec<str> = []
     let files = provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, FakeTty(60, 20) } {
@@ -87,7 +88,7 @@ test "the tools of the server say what they change" {
         assert answers[0].contains("\"serverInfo\":{\"name\":\"toetag\",\"version\":\"${cli.describe<Args>("toetag").version[7..]}\"}")
         let list = std.json.decode<ListReply>(answers[1])?.result.tools
         let hints = ["${tool.name} ${tool.annotations.read_only_hint} ${tool.annotations.destructive_hint ?? false}" for tool in list]
-        assert hints == ["add false false", "status true false", "version false true", "tag false false", "notes true false", "pre_enter false false", "pre_exit false false"]
+        assert hints == ["add false false", "status true false", "version false true", "tag false false", "notes true false", "pre_enter false false", "pre_exit false false", "init false false"]
         for tool in list { assert tool.description.len() > 20 }
     }
 }

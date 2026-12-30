@@ -12,3 +12,4 @@ The first release.
 - A workspace can have one version for all packages, or own versions with one tag for each package.
 - The commands have `--json` for scripts and agents, and `toetag version` and `toetag tag` have `--dry-run`.
 - `toetag mcp` lets agents use the same commands through MCP.
+- `toetag init` sets up the GitHub action, which checks pull requests and makes the releases.
