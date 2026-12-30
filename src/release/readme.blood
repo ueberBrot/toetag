@@ -111,20 +111,22 @@ priv fn option(command: str, name: str) -> Option<str> {
     .None
 }
 
-/// The repo of the lines that can be from another repo: the one that most of the lines with a
-/// current version have.
-priv fn own_repo(installs: Vec<Install>, versions: Vec<Option<Versions>>) -> str {
-    let repos = [i.repo.clone() for i in installs if !i.is_own && versions[i.package] is .Some(v) && v.now == i.version]
+/// The repo that most of the lines with a current version have. Empty if there is no such line, or
+/// if two repos have the same number.
+priv fn own_repo(found: Vec<Vec<Install>>, versions: Vec<Option<Versions>>) -> str {
+    let repos: Vec<str> = []
+    for installs in found { repos.append_move([i.repo.clone() for i in installs if versions[i.package] is .Some(v) && v.now == i.version]) }
     repos.sort()
     let own = ""
     let most: u64 = 0
     let from: u64 = 0
     for i in 0..repos.len() {
         if repos[i] != repos[from] { from = i }
-        if i + 1 - from > most {
+        let count = i + 1 - from
+        if count > most {
             own = repos[i].clone()
-            most = i + 1 - from
-        }
+            most = count
+        } else if count == most { own = "" }
     }
     own
 }
@@ -155,16 +157,13 @@ priv fn set_installs(path: str, source: str, installs: Vec<Install>, versions: V
 }
 
 /// The texts `readmes` with the next versions of `packages` in their install lines. If there are
-/// lines that could be for this repo, but none has a current version, `note` says so.
+/// install lines, but it is not clear which repo is this one, `note` says so.
 priv fn update_readmes(readmes: Vec<(str, str)>, packages: Vec<Package>, prefix: str, one_tag: bool, mut note: str) -> Vec<str> fails { Error } {
     let versions = tag_versions(packages, one_tag)
     let found = [find_installs(text, packages, prefix, one_tag) for (_, text) in readmes]
-    let all: Vec<Install> = []
-    for installs in found { all.append_cloned(installs) }
-    let own = own_repo(all, versions)
-    if own.is_empty() && !all.is_empty() && !all.any({ install => install.is_own }) && packages.any({ package => package.next.is_some() }) {
-        let first = readmes[found.find_index({ installs => !installs.is_empty() }) ?? 0].0.clone()
-        note.push("no install line has the version before this release; look at $first")
+    let own = own_repo(found, versions)
+    if own.is_empty() && packages.any({ package => package.next.is_some() }) && found.find_index({ installs => !installs.is_empty() }) is .Some(first) {
+        note.push("it is not clear which install lines are for this repo and have the version before this release; look at ${readmes[first].0}")
     }
     let texts: Vec<str> = []
     for i in 0..readmes.len() {

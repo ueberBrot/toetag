@@ -84,6 +84,19 @@ test "install lines of other repos stay" {
         assert readme_of_two(text, true) == text && readme_of_two(text, false) == text
     }
     assert readme_of_two("github:x/y@a-v3.0.0\ngithub:me/repo@a-v0.1.0", false) == "github:x/y@a-v3.0.0\ngithub:me/repo@a-v0.1.1"
+    // Most lines are for this repo, also if they are not next to each other.
+    let line = " --path b\n"
+    let mixed = "github:o/x@v0.1.0${line}github:me/repo@v0.1.0${line}github:p/x@v0.1.0${line}github:me/repo@v0.1.0$line"
+    assert readme_of_two(mixed, true) == mixed.replace("me/repo@v0.1.0", "me/repo@v0.1.1")
+
+    // With as many lines of another repo, only a line with the name of the package is sure.
+    let packages: Vec<Package> = [with_versions("", "demo", "0.1.0", "0.1.1"), with_versions("lib/a", "a", "0.1.0", "0.1.1")]
+    let text = "github:me/demo@v0.1.0\ngithub:a/x@v0.1.0 --path lib/a\n"
+    assert update_readmes([("README.md", text.clone())], packages, "", true, mut "")? == [text.replace("me/demo@v0.1.0", "me/demo@v0.1.1")]
+    let tie = "github:a/x@v0.1.0 --path lib/a\ngithub:me/demo@v0.1.0 --path lib/a\n"
+    let note = ""
+    assert update_readmes([("README.md", ""), ("lib/a/README.md", tie.clone())], packages, "", true, mut note)? == ["", tie]
+    assert note.ends_with("; look at lib/a/README.md")
 }
 
 test "one tag is also for packages without a release" {
