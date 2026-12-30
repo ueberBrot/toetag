@@ -222,7 +222,7 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
 
     for name in ["nope", "", "--after=2026-01-01", "--output=out", "^main", "main@{99}", "HEAD:README.md"] {
         assert toetag(s, ["status", "--since=$name"])?
-            .ends_with("toetag: git does not know \"$name\"; use a branch, tag or commit that this clone has, such as origin/main")
+            .ends_with("toetag: git does not know \"$name\"; fetch it first (in GitHub Actions, set fetch-depth: 0), or use a branch, tag or commit that this clone has")
     }
     assert git_out(s, ["status", "--porcelain"])? == ""
     // Each of these two branches has the commit of the other one, so there are two common commits.
@@ -336,7 +336,16 @@ priv fn verify_hostile(s: Sandbox) needs { World } fails { std.sys.IoError, std.
         assert answer.ends_with("${s.dir}$path: Permission denied")
         assert git_out(s, ["status", "--porcelain"])? == ""
     }
-    assert toetag(s, ["version"])?.starts_with("0 ")
+    // `MemFs` has no permissions, so this undoes a release on the disk, after each step.
+    std.sys.Process.run(command_in(s, ".toetag", ["chmod", "700", "a.md"]))?
+    let undone: u64 = 0
+    loop {
+        let failed = provide { FailAt(undone, std.u64.MAX), std.sys.Stdio.Null } { try { run(.Version, s.dir)?; false } catch { Error { .. } | std.sys.IoError { .. } => true } }
+        if !failed { break }
+        assert std.sys.Fs.lstat("${s.dir}/.toetag/a.md")?.mode & 511 == 448
+        undone += 1
+    }
+    assert undone > 5
     assert std.sys.Fs.lstat("${s.dir}/README.md")?.mode & 511 == 509
     assert std.sys.Fs.read("${s.dir}/README.md")? == b"blood pkg add github:me/demo@v0.0.2\n"
 }

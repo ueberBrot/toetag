@@ -157,7 +157,7 @@ test "a release that stops halfway is not released again" {
             provide { std.sys.MemFs } {
                 write_demo(files)?
                 let repo = find_repo("/repo")?
-                for edit in plan(files)?.edits[..done] { write_file(repo, edit.path, edit.new)? }
+                for edit in plan(files)?.edits[..done] { write_file(repo, edit.path, edit.new, .None)? }
                 assert plan_error(read_files(repo)?).starts_with("CHANGELOG.md has 0.1.0, but package.blood has 0.0.1; if toetag version was stopped,")
             }
         }
@@ -172,7 +172,7 @@ test "the changelog and a change file that comes back wait for the disk" {
             provide { std.sys.MemFs } {
                 write_demo(demo_files([("a.md", PATCH)]))?
                 let repo = find_repo("/repo")?
-                let failed = provide { FailAt(n, std.u64.MAX) } { (try write_file(repo, name, .Some("x"))).is_err() }
+                let failed = provide { FailAt(n, std.u64.MAX) } { (try write_file(repo, name, .Some("x"), .None)).is_err() }
                 if failed { steps += 1 }
             }
         }
@@ -217,7 +217,7 @@ test "a file that can't be restored does not stop the others" {
         write_demo(files)?
         let before = snapshot()?
         let result = provide { Locked, std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
-        assert result == "/repo/.toetag/b.md: Permission denied; undoing the changes failed too, so restore these files with git: .toetag/a.md, CHANGELOG.md"
+        assert result == "/repo/.toetag/b.md: Permission denied; undoing the changes failed too, so restore these files with git: .toetag/a.md, CHANGELOG.md (CHANGELOG.md has the texts of deleted files that git does not know, and if it is new, delete it last)"
         std.sys.write_text("/repo/.toetag/a.md", PATCH)?
         std.sys.write_text("/repo/CHANGELOG.md", files.changelog ?? "")?
         assert snapshot()? == before

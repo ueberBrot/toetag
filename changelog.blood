@@ -71,6 +71,9 @@ priv fn section_text(source: str, version: str) -> Option<str> {
     .Some(clean(source[section.body..section.end]))
 }
 
+/// What to know before `git restore` after half a release.
+const KEPT_TEXTS: str = "CHANGELOG.md has the texts of deleted files that git does not know, and if it is new, delete it last"
+
 /// Fails if the first section is not a version, or a newer one than `package.blood` has.
 priv fn check_newest(source: str, version: semver.Version) fails { Error } {
     let first = find_section(source, .None) ?? return
@@ -78,7 +81,7 @@ priv fn check_newest(source: str, version: semver.Version) fails { Error } {
         _ => fail Error { message: "CHANGELOG.md has the heading ${first.title}, which is not a version; toetag needs headings such as ## 0.0.1" },
     }
     if newest > version {
-        fail Error { message: "CHANGELOG.md has $newest, but package.blood has $version; if toetag version was stopped, restore the files with git (CHANGELOG.md has the texts of deleted files that git does not know, and if it is new, delete it last), or else make the versions equal" }
+        fail Error { message: "CHANGELOG.md has $newest, but package.blood has $version; if toetag version was stopped, restore the files with git ($KEPT_TEXTS), or else make the versions equal" }
     }
 }
 

@@ -96,11 +96,14 @@ priv fn read_file(repo: Repo, name: str) -> Option<str> needs { std.sys.Fs } fai
 
 /// Makes all edits, or none of them if one fails.
 priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    // The undo needs the permissions of the files that are deleted.
+    let modes: Vec<Option<u32>> = []
+    for edit in edits { modes.push(mode_of(std.path.join(repo.dir, edit.path))?) }
     try {
         for edit in edits {
             // After a power loss too, the new version must not be there without the changes above it.
             if edit.path == "package.blood" { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.join(repo.dir, ".toetag")))? }
-            write_file(repo, edit.path, edit.new)?
+            write_file(repo, edit.path, edit.new, .None)?
         }
     } catch {
         e => {
@@ -108,21 +111,23 @@ priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, 
             // texts of the change files, and the next run finds that the versions disagree.
             let lost: Vec<str> = []
             for i in 1..edits.len() + 1 {
-                let edit = edits[edits.len() - i]
+                let at = edits.len() - i
+                let edit = edits[at]
                 let keep = edit.path == "CHANGELOG.md" && !lost.is_empty()
-                if keep || !restore(repo, edit) { lost.push(edit.path.clone()) }
+                if keep || !restore(repo, edit, modes[at]) { lost.push(edit.path.clone()) }
             }
             if lost.is_empty() { fail e }
-            fail Error { message: "$e; undoing the changes failed too, so restore these files with git: ${std.text.join(lost, ", ")}" }
+            let hint = if lost.contains("CHANGELOG.md") { " ($KEPT_TEXTS)" } else { "" }
+            fail Error { message: "$e; undoing the changes failed too, so restore these files with git: ${std.text.join(lost, ", ")}$hint" }
         },
     }
 }
 
 /// Undoes `edit`, and returns whether the file is as before. An edit that failed can be in the file
 /// too, so this looks at the file and not at the error.
-priv fn restore(repo: Repo, edit: Edit) -> bool needs { std.sys.Fs } {
+priv fn restore(repo: Repo, edit: Edit, mode: Option<u32>) -> bool needs { std.sys.Fs } {
     if is_old(repo, edit) { return true }
-    try { write_file(repo, edit.path, edit.old)? } catch { std.sys.IoError { .. } => return is_old(repo, edit) }
+    try { write_file(repo, edit.path, edit.old, mode)? } catch { std.sys.IoError { .. } => return false }
     true
 }
 
@@ -130,14 +135,19 @@ priv fn is_old(repo: Repo, edit: Edit) -> bool needs { std.sys.Fs } {
     try { read_file(repo, edit.path)? == edit.old } catch { Error { .. } | std.sys.IoError { .. } => false }
 }
 
-/// Replaces the file `name` in one step, or deletes it if `text` is `.None`.
-priv fn write_file(repo: Repo, name: str, text: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// The permissions of the file at `path`, if there is one.
+priv fn mode_of(path: str) -> Option<u32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if stat(path)? is .Some(found) { .Some(found.mode.to_u32() & 511) } else { .None }
+}
+
+/// Replaces the file `name` in one step, or deletes it if `text` is `.None`. A new file gets the
+/// permissions `mode`, or else 0o644.
+priv fn write_file(repo: Repo, name: str, text: Option<str>, mode: Option<u32>) needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = std.path.join(repo.dir, name)
     let .Some(content) = text else { return std.sys.Fs.remove(path)? }
-    // 0o644, or the permissions of the old file.
-    let old = stat(path)?
-    let mode: u32 = if old is .Some(found) { found.mode.to_u32() & 511 } else { 420 }
-    let file = std.sys.AtomicFile.create(path, mode)?
+    let old = mode_of(path)?
+    let want = old ?? mode ?? 420
+    let file = std.sys.AtomicFile.create(path, want)?
     let written = try {
         std.sys.AtomicFile.write_all(file, content)?
         std.sys.Fs.stat_os(std.sys.AtomicFile.temp_path(file))?
@@ -147,7 +157,7 @@ priv fn write_file(repo: Repo, name: str, text: Option<str>) needs { std.sys.Fs 
             fail e
         },
     }
-    if written.mode.to_u32() & 511 != mode && old.is_some() {
+    if written.mode.to_u32() & 511 != want && old.is_some() {
         // The umask took permissions away. `write` keeps them, but it is slow.
         std.sys.AtomicFile.abort(move file)
         return std.sys.Fs.write(path, std.bytes.of_str(content))?

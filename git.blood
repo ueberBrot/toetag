@@ -100,7 +100,7 @@ priv fn changed_files(root: str, since: str) -> str needs { std.sys.Process } fa
     }
     let found = if is_name { commit_of(root, since)? } else { Option<str>.None }
     let .Some(tip) = found else {
-        fail Error { message: "git does not know \"$since\"; use a branch, tag or commit that this clone has, such as origin/main" }
+        fail Error { message: "git does not know \"$since\"; fetch it first (in GitHub Actions, set fetch-depth: 0), or use a branch, tag or commit that this clone has" }
     }
     let .Some(base) = read_answer(git(root, ["merge-base", tip, "HEAD"])?, "merge-base")? else {
         fail Error { message: "git finds no common commit with $since; fetch the full history (in GitHub Actions, set fetch-depth: 0)" }
