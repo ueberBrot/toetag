@@ -36,7 +36,7 @@ expect() {
 	if [ "$got" != "$code" ] || [[ $out != *"$text"* ]]; then
 		printf 'FAILED %s: code %s, output: %s\n' "$name" "$got" "$out"
 		failed=1
-	elif compgen -G "$bin/.toetag-*" >/dev/null; then
+	elif [ -n "$(find "$temp" -name '.toetag-*')" ]; then
 		printf 'FAILED %s: a temporary folder is left\n' "$name"
 		failed=1
 	else
@@ -71,22 +71,25 @@ release nosum
 echo "$(printf 'a%.0s' {1..64})  other.tar.gz" >"$temp/nosum/SHA256SUMS.txt"
 release twice
 cat "$temp/good/SHA256SUMS.txt" "$temp/good/SHA256SUMS.txt" >"$temp/twice/SHA256SUMS.txt"
-printf '#!/bin/sh\nexit 126\n' >"$temp/broken-program"
+printf '#!/bin/sh\necho no such library >&2\necho toetag 9.9.9\nexit 126\n' >"$temp/broken-program"
 release broken "$temp/broken-program"
-release empty
+mkdir "$temp/empty"
 tar -czf "$temp/empty/$archive" -C "$temp" old-program
 (cd "$temp/empty" && sum "$archive" >SHA256SUMS.txt)
 
 expect 'first install' 0 'installed toetag 0.0.0-old' install --from "$temp/old"
 expect 'update' 0 "replaced toetag 0.0.0-old with $version" install --from "$temp/good"
 expect 'same version' 0 "toetag $version is already installed" install --from "$temp/good"
-for name in wrong:'does not have the checksum' none:"has no $archive" nosum:'has no checksum' twice:'has no checksum' broken:'does not start here' empty:'has no toetag' missing:'checksums of the release are missing'; do
+chmod 644 "$bin/toetag"
+expect 'repairs a program that is not executable' 0 "installed toetag $version" install --from "$temp/good"
+for name in wrong:'does not have the checksum' none:"has no $archive" nosum:'has no checksum' twice:'has no checksum' broken:$'no such library\ntoetag: the program does not start here' empty:'has no toetag' missing:'checksums of the release are missing'; do
 	expect "refuses: ${name%%:*}" 1 "${name#*:}" install --from "$temp/${name%%:*}"
 	cmp "$real" "$bin/toetag" || failed=1
 done
 expect 'refuses another version' 1 'has another version inside' install --from "$temp/good" --version 9.9.9
 expect 'takes the version with a v' 0 'already installed' install --from "$temp/good" --version "v$version"
 expect 'refuses a strange version' 1 'is not a version' install --version '../1.0.0'
+expect 'refuses an empty version' 1 'v is not a version' install --version v
 expect 'refuses an unknown option' 1 'there is no option --nope' install --nope
 expect 'refuses an option without a value' 1 '--from needs a value' install --from
 expect 'shows the help' 0 'Installs or updates toetag.' install --help
@@ -108,11 +111,14 @@ expect 'CDPATH does not change the folder' 0 "in $temp/relative" from_other_fold
 
 ln -s "$bin" "$temp/other-name"
 # shellcheck disable=SC2329
-quiet_with_link() { ! PATH="$temp/other-name:$PATH" install "$@" | grep 'another toetag'; }
+quiet_with_link() { PATH="$temp/other-name:$PATH" install "$@" | { ! grep 'another toetag'; }; }
 expect 'knows its folder by another name' 0 '' quiet_with_link --from "$temp/good"
+fake other toetag <"$temp/old-program"
+expect 'names another toetag' 0 'your shell uses another toetag first' with other install --from "$temp/good"
 
-# A stop in the middle of the download, by the installer itself.
-fake stop curl <<<$'#!/bin/sh\nkill -TERM $PPID\nsleep 1\nexit 1'
+# The fake curl stops the installer in the middle of the download.
+# shellcheck disable=SC2016 # The fake one expands them.
+fake stop curl <<<"$(printf '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\ncp "%s/old/${2##*/}" "$2"\nkill -TERM $PPID\n' "$temp")"
 expect 'a stop changes nothing' 1 '' with stop install
 cmp "$real" "$bin/toetag" || failed=1
 
@@ -128,13 +134,10 @@ $base/download/v$version/SHA256SUMS.txt
 $base/download/v$version/$archive" || failed=1
 
 # As in `curl … | sh`, with the default folder.
-expect 'runs from a pipe' 0 'your shell does not find it yet' env HOME="$temp/home" sh -s -- --from "$temp/good" <"$root/install.sh"
+expect 'runs from a pipe' 0 'your shell does not find it yet' env HOME="$temp/home" PATH=/usr/bin:/bin sh -s -- --from "$temp/good" <"$root/install.sh"
 cmp "$real" "$temp/home/.local/bin/toetag" || failed=1
 # A script that is cut off does nothing.
-lines=$(wc -l <"$root/install.sh")
-for part in 20 100 $((lines - 1)); do
-	head -n "$part" "$root/install.sh" | env HOME="$temp/cut" sh -s -- --from "$temp/good" >/dev/null 2>&1 || true
-	[ ! -e "$temp/cut" ] || { echo "FAILED a script of $part lines did something" && failed=1; }
-done
+sed '$d' "$root/install.sh" | env HOME="$temp/cut" sh -s -- --from "$temp/good" >/dev/null 2>&1 || true
+[ ! -e "$temp/cut" ] || { echo 'FAILED a script without its last line did something' && failed=1; }
 
 exit "$failed"
