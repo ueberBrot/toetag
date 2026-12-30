@@ -545,6 +545,7 @@ priv fn verify_usage(s: Sandbox) needs { World } fails { Error, std.sys.IoError,
     // `--json` counts before and after the command, and for a wrong one.
     let error = "{\"error\":{\"message\":\""
     assert toetag(s, ["--json", "add", "-m", "x"])?.starts_with("1 $error--bump is missing;")
+    assert toetag(s, ["--json", "--help"])?.starts_with("0 Versions and changelogs for Blood packages\n")
     let answer = toetag(s, ["nope", "--json"])?
     assert answer.starts_with("2 $error") && answer.ends_with("; see toetag --help\"}}") && answer.lines().len() == 1
     for name in ["add", "status", "version", "tag", "notes", "pre"] { assert toetag(s, [name.clone(), "--help"])?.contains("For example:\n") }
@@ -576,7 +577,7 @@ priv fn changed_names(s: Sandbox) -> str needs { World } fails { Error, std.sys.
     std.text.join([packages[i].name.clone() for i in 0..packages.len() if changed[i]], " ")
 }
 
-priv fn verify_changed(s: Sandbox) needs { World } fails { Error, std.sys.IoError, std.sys.Nonzero } {
+priv fn verify_changed(s: Sandbox) needs { World } fails { Error, std.sys.IoError, std.sys.Nonzero, std.Malformed } {
     make_workspace(s, "")?
     assert changed_names(s)? == ""
     put(s, "lib/b/new.txt", "")?
@@ -584,9 +585,18 @@ priv fn verify_changed(s: Sandbox) needs { World } fails { Error, std.sys.IoErro
     git_out(s, ["checkout", "--quiet", "-b", "work"])?
     commit(s)?
     assert changed_names(s)? == "b"
+    // The dialog has it at the top.
+    provide { std.sys.Stdio.Capture, FakeTty(60, 20) } {
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Stdio.Capture.feed_text(" \r\rx\r\r")
+        run(Args { json: true, command: .Add(complete(find_repo(s.dir)?, s.dir, AddArgs {}, Look {})?) }, s.dir)?
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"packages\":[{\"name\":\"b\",\"bump\":\"patch\"}]")
+    }
+    std.sys.Fs.remove_tree("${s.dir}/.toetag")?
     // These files are in no package.
     put(s, "README.md", "x")?
     put(s, "lib/x", "")?
+    put(s, "lib/a-other/x", "")?
     put(s, ".toetag/x.md", EMPTY)?
     assert changed_names(s)? == "b"
     put(s, "lib/a/package.blood", "Package { name: \"a\", version: \"0.0.1\" }\n")?
@@ -602,6 +612,15 @@ priv fn verify_changed(s: Sandbox) needs { World } fails { Error, std.sys.IoErro
     assert changed_names(s)? == "in"
     git_out(s, ["update-ref", "refs/remotes/origin/main", "HEAD"])?
     assert changed_names(s)? == ""
+    // The first folder can be a package too, but the change files are not a part of it.
+    put(s, "workspace.blood", "Workspace { members: [\".\", \"lib/*\"] }\n")?
+    put(s, "package.blood", "Package { name: \"root\", version: \"0.0.0\" }\n")?
+    commit(s)?
+    git_out(s, ["update-ref", "refs/remotes/origin/main", "HEAD"])?
+    put(s, ".toetag/y.md", EMPTY)?
+    assert changed_names(s)? == ""
+    put(s, "x", "")?
+    assert changed_names(s)? == "root"
     // Without a main branch, nothing is known.
     git_out(s, ["update-ref", "-d", "refs/remotes/origin/main"])?
     git_out(s, ["branch", "--delete", "--force", "main"])?

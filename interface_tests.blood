@@ -92,6 +92,9 @@ test "colors and marks are only for a terminal" {
         provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, FakeTty(60, 20) } {
             for (name, value) in env { std.sys.Env.Test.set(name, value) }
             write_demo(demo_files([("a.md", PATCH)]))?
+            // After a dry run, there is nothing to commit.
+            let dry = seen_in(Args { json: false, color: mode, command: .Version(VersionArgs { dry_run: true }) }, is_terminal)?
+            assert dry.code == 0 && dry.err == ""
             let good = seen_in(Args { json: false, color: mode, command: .Version(VersionArgs {}) }, is_terminal)?
             let bad = seen_in(Args { json: false, color: mode, command: .Notes(NotesArgs { of: .Some("9.9.9") }) }, is_terminal)?
             assert good.out.contains("\u{1b}[") == has_color
@@ -311,6 +314,9 @@ test "wrong calls get an error, and the server goes on" {
         for answer in answers.slice(1, answers.len() - 1) { assert answer.contains("\"error\"") || answer.contains("\"isError\":true") }
         assert answers[answers.len() - 1].contains("\\\"next\\\":null")
         assert snapshot()? == before
+        // An error of the system has the same advice as on the command line.
+        let answers = provide { FailAt(0, std.u64.MAX) } { served([HELLO, call(1, "add", "{\"empty\":true}")])? }
+        assert answers[1].contains("Permission denied; change the permissions, then run the command again")
     }
 }
 

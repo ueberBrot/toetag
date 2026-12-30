@@ -259,13 +259,14 @@ priv fn find_changed(repo: Repo, packages: Vec<Package>) -> Vec<bool> needs { Gi
         continue(names.slice(1, names.len()))
     }
     let folders: Vec<str> = []
-    for package in packages { folders.push(git_path(repo, package.dir, "")?) }
-    let settings = git_path(repo, "", ".toetag/")?
+    // Such as `lib/a/`, or nothing for the first folder of the repo.
+    for package in packages { folders.push(git_path(repo, package.dir, "package.blood")?.strip_suffix("package.blood") ?? "") }
+    let settings = git_path(repo, "", ".toetag")?
     let fields = changed_files(root, base)?.split("\0")
     let paths = [fields[2 * i + 1].clone() for i in 0..fields.len() / 2]
     paths.append_move(git_text(root, ["ls-files", "--others", "--exclude-standard", "-z"])?.split("\0"))
     for path in paths {
-        if path.is_empty() || path.starts_with(settings) { continue }
+        if path.is_empty() || is_in(path, settings) { continue }
         // The inner one of two packages is the later one.
         let inside = [i for i in 0..folders.len() if path.starts_with(folders[i])]
         if !inside.is_empty() { changed[inside[inside.len() - 1]] = true }
