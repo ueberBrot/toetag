@@ -115,8 +115,9 @@ check 'but does not start' "$(state '.releases | length')" 0
 mkdir "$temp/dist"
 echo one >"$temp/dist/one.tar.gz"
 echo two >"$temp/dist/two.tar.gz"
-run push INPUT_FILES="$temp/dist/none-*"
+run push INPUT_FILES="$temp/dist/##[none]-*"
 check 'a file that is missing stops the release' "$code $(state '.releases | length')" '1 0'
+has 'and its name is no command in the log' "$log" 'dist/## [none]-*'
 echo 'POST /repos/me/demo/upload' >"$temp/state.fail"
 run push INPUT_FILES="$temp/dist/*.gz"
 check 'an upload that fails leaves nothing' "$code $(state '.releases | length') $(repo tag)" '1 0 '
