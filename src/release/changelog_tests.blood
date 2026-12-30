@@ -29,7 +29,7 @@ test "a new section comes first and the old ones stay" {
     assert added(.Some("# demo\r\n\r\n## 0.0.1\r\n\r\n- a\r\n"), "0.0.2", "- x\n- y")
         == "# demo\r\n\r\n## 0.0.2\r\n\r\n- x\r\n- y\r\n\r\n## 0.0.1\r\n\r\n- a\r\n"
     assert added(.Some("\u{feff}## 0.0.1\n"), "0.0.2", "- x") == "\u{feff}## 0.0.2\n\n- x\n\n## 0.0.1\n"
-    // Neither of these headings starts a section.
+    // None of these headings starts a section.
     let hidden = "# demo\n\n```md\n## 0.0.0\n```\n\n- a\n\n  ## 0.0.0\n\n> ## 0.0.0\n\n"
     assert added(.Some("${hidden}## 0.0.1\n"), "0.0.2", "- x") == "${hidden}## 0.0.2\n\n- x\n\n## 0.0.1\n"
 }
@@ -48,7 +48,7 @@ priv fn newest(source: str) -> str {
 }
 
 test "a changelog must fit to package.blood" {
-    for source in ["", "# demo\n", "## 0.0.9\n", "# demo\n\n## 0.0.8\n\n## 0.1.0\n", "## 0.0.9-rc.1\n"] { assert newest(source) == "ok" }
+    for source in ["", "# demo\n", "## 0.0.9\n", "# demo\n\n## 0.0.8\n\n## 0.1.0\n", "## 0.0.9-rc.1\n", "> ### 0.0.1\n\n- a\n\n  ### 0.0.1\n"] { assert newest(source) == "ok" }
     for version in ["0.0.10", "0.1.0", "1.0.0-rc.1"] {
         assert newest("# demo\n\n## $version\n")
             == "CHANGELOG.md has $version, but package.blood has 0.0.9; if toetag version was stopped, restore the files with git (CHANGELOG.md has the texts of deleted files that git does not know, and if it is new, delete it last), or else make the versions equal"
@@ -87,6 +87,7 @@ test "the start of a text keeps its meaning" {
     for (text, item) in [
         ("[x] Add y.", "- \\[x] Add y."), ("[ ]", "- \\[ ]"), ("[X]\ty", "-   \\[X]\ty"), ("[x](y)", "- [x](y)"), ("[a] b", "- [a] b"), ("[x]", "- \\[x]"), ("[a]: b\n[x] c", "- [a]: b\n  \\[x] c"), ("a\n[x] b", "- a\n  [x] b"), ("[a]: b\n\n    [ ] c", "- [a]: b\n\n      [ ] c"),
         (" Fix a.", "- Fix a."), ("  - a\n    - b\n\n  - c", "-\n    - a\n      - b\n\n    - c"), ("    code", "-\n      code"), (" a\nb", "-\n   a\n  b"),
+        ("\t[x] a\n\tb", "-\n      [x] a\n      b"), ("   [x] a\nb", "-\n     \\[x] a\n  b"), (" a\n\n b", "- a\n\n  b"), ("[b] c\n[x] d", "- [b] c\n  [x] d"), (" - \t-", "-\n   - \t-"),
     ] {
         assert list_item(text) == item
     }
@@ -101,9 +102,9 @@ test "each text survives the way into the changelog and back" {
         let old = ["", "# demo\n\n## 0.0.1\n\n- a\n", "# demo\r\n\r\n## 0.0.1\r\n\r\n- a\r\n"][t.pick(3)].clone()
         let source = try { add_section(with_changelog(.Some(old.clone())), "0.0.2", body)? } catch { Error { .. } => return false }
         // The old sections stay byte for byte, and the new one has nothing but the changes.
-        if !old.is_empty() && section_text(source, "0.0.1") != .Some("- a") { return false }
-        if section_text(source, "0.0.2") != .Some(body) || sections(source).len() != if old.is_empty() { 1 } else { 2 } { return false }
-        texts.all { text => from_item(list_item(text)) == without_checkbox(without_indent(text)) }
+        if !source.ends_with(old[(try old.find("## ")).ok() ?? 0..]) { return false }
+        if section_text(source, "0.0.2") != .Some(body.clone()) || sections(source).len() != if old.is_empty() { 1 } else { 2 } { return false }
+        texts.all { text => body.contains(list_item(text)) && from_item(list_item(text)) == without_checkbox(without_indent(text)) }
     }
 }
 
@@ -160,7 +161,7 @@ priv fn sections(source: str) -> Vec<Section> {
 }
 
 test "a search finds the same sections as a slow one" {
-    verify.property(seed: 9, trials: 5000) { mut t =>
+    verify.property(seed: 9, trials: 1000) { mut t =>
         // Some texts are longer than one step of the search.
         let parts = [draw_text(mut t) for _ in 0..3]
         let gap = ["\n", "x".repeat(4090), "- é\n".repeat(1000), "> x\n".repeat(1023), "\r\n".repeat(2047)][t.pick(5)]

@@ -2,7 +2,7 @@
 namespace toetag
 
 /// A `## ` section of the changelog: `source[start..body]` is its heading, `source[body..end]` the rest.
-@derive(Eq, Show)
+@derive(Eq)
 priv struct Section { title: str, start: u64, body: u64, end: u64 }
 
 /// The search for a section.
@@ -14,13 +14,17 @@ priv struct Search {
     done: bool = false
     /// How many lists and quotes are open.
     depth: u64 = 0
+    /// The first heading of another level than `## ` that has a version, such as `### 0.0.1`.
+    misplaced: Option<str> = .None
 }
 
-/// The first section of `source`, or the first one with the heading `version`. Headings in lists,
-/// quotes and code blocks do not start a section.
+/// The first section of `source`, or the first one with the heading `version`.
+priv fn find_section(source: str, version: Option<str>) -> Option<Section> { search_section(source, version).found }
+
+/// Headings in lists, quotes and code blocks do not start a section.
 ///
 /// Stops at the end of the section. A long changelog has almost all its text below it.
-priv fn find_section(source: str, version: Option<str>) -> Option<Section> {
+priv fn search_section(source: str, version: Option<str>) -> Search {
     let search = Search { version: version.clone() }
     let stream = md.EventStream.new(.Gfm)
     let bytes: [u8] = source
@@ -28,11 +32,11 @@ priv fn find_section(source: str, version: Option<str>) -> Option<Section> {
     while from < bytes.len() {
         let to = std.num.min(from + 4096, bytes.len())
         stream.feed(bytes[from..to], |batch, mut _inlines| { look_at(batch, source, mut search) })
-        if search.done { return search.found.clone() }
+        if search.done { return search }
         from = to
     }
     stream.finish(|batch, mut _inlines| { look_at(batch, source, mut search) })
-    search.found.clone()
+    search
 }
 
 /// Goes on with the search in the next blocks of `source`.
@@ -45,13 +49,18 @@ priv fn look_at(batch: md.Batch, source: str, mut search: Search) {
             .EndQuote { count } => { search.depth -= count },
             .Item { position: .First { .. }, .. } => { search.depth += 1 },
             .EndList { count, .. } => { search.depth -= count },
-            .Heading { level, text } if search.depth == 0 && level <= 2 => {
+            .Heading { level, text } if search.depth == 0 => {
+                let title = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
+                if level != 2 && search.misplaced.is_none() {
+                    let word = title.split(" ")[0]
+                    if (try semver.Version.parse(word.strip_prefix("v") ?? word)).is_ok() { search.misplaced = .Some(title.clone()) }
+                }
+                if level > 2 { continue }
                 let start = std.num.max(line_start(source, span.start), text_start(source))
                 if search.found is .Some(section) {
                     search.found = .Some(Section { end: start, ..section.clone() })
                     search.done = true
                 } else if level == 2 {
-                    let title = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
                     let wanted = if search.version is .Some(version) { title == version } else { true }
                     if wanted { search.found = .Some(Section { title, start, body: span.end, end: source.len() }) }
                 }
@@ -79,8 +88,9 @@ priv fn check_newest(package: Package) fails { Error } {
     let version = package.version ?? return
     let path = file_of(package.dir, "CHANGELOG.md")
     let changelog = package.files.changelog ?? return
-    let .Some(first) = find_section(changelog, .None) else {
-        let title = misplaced_version(changelog) ?? return
+    let search = search_section(changelog, .None)
+    let .Some(first) = search.found else {
+        let title = search.misplaced ?? return
         fail Error { message: "$path has the version $title in a heading that does not start with ##; toetag needs headings such as ## 0.0.1" }
     }
     let newest = try { semver.Version.parse(first.title)? } catch {
@@ -130,13 +140,13 @@ priv fn without_checkbox(text: str) -> str {
         let start = text.skip_bytes(at, { b => b == ' ' || b == '\t' })
         // At the start or below a blank line, this is a code block.
         if after_blank && (start - at > 3 || text[at..start].contains("\t")) { break }
-        let line: view str = text[start..std.num.max(start, next)]
+        let line: view str = text[start..next]
         if ["[ ]", "[x]", "[X]"].any({ box => line.starts_with(box) }) && (line.len() == 3 || std.text.is_ascii_space(line.byte(3))) {
             return "${text[..start]}\\${text[start..]}"
         }
         // The targets of links, such as `[a]: https://a.example`, are not a part of the item.
-        if !line.trim_view().is_empty() && !(line.starts_with("[") && line.contains("]:")) { break }
         after_blank = line.trim_view().is_empty()
+        if !after_blank && !(line.starts_with("[") && line.contains("]:")) { break }
         at = next
     }
     text.clone()
@@ -145,27 +155,14 @@ priv fn without_checkbox(text: str) -> str {
 /// `text` without the spaces in front of its lines, if all lines have the same number. Four or more
 /// make a code block, and stay.
 priv fn without_indent(text: str) -> str {
+    // A code block. Below a `-`, its tabs would be worth only two columns.
+    if text.starts_with("\t") { return "    ${text[1..].clone().replace("\n\t", "\n    ")}" }
     let indent = text.skip_bytes(0, { b => b == ' ' })
     // What a tab means depends on its column.
     if indent == 0 || indent > 3 || text.contains("\t") { return text.clone() }
     let lines = text.split("\n")
     if lines.any({ line => !line.trim_view().is_empty() && line.skip_bytes(0, { b => b == ' ' }) != indent }) { return text.clone() }
     std.text.join([line[std.num.min(indent, line.len())..].clone() for line in lines], "\n")
-}
-
-/// The first heading of another level than `## ` that has a version, such as `### 0.0.1`.
-priv fn misplaced_version(source: str) -> Option<str> {
-    let found: Option<str> = .None
-    md.parse_events(source, .Gfm) { batch, mut _inlines =>
-        for event in batch.events {
-            if event is .Heading { level, text } && level != 2 && found.is_none() {
-                let title = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
-                let word = title.split(" ")[0].clone()
-                if (try semver.Version.parse(word.strip_prefix("v") ?? word)).is_ok() { found = .Some(title) }
-            }
-        }
-    }
-    found
 }
 
 /// The changelog of `package` with a new section above the others.
@@ -177,8 +174,8 @@ priv fn add_section(package: Package, version: str, text: str) -> str fails { Er
     }
     let section = "## $version\n\n$text\n"
     if old.trim_view().is_empty() { return "# ${package.name}\n\n$section" }
-    if old.contains("\r\n") { section = section.replace("\n", "\r\n") }
     let newline = if old.contains("\r\n") { "\r\n" } else { "\n" }
+    section = section.replace("\n", newline)
     let out = if find_section(old, .None) is .Some(first) {
         "${old[..first.start]}$section$newline${old[first.start..]}"
     } else {
