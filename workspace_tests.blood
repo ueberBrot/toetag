@@ -1,0 +1,239 @@
+/// Releases of several packages, and pre-releases.
+namespace toetag
+
+/// The package `name` in the folder `pkg/<name>`. Its `version` can be empty, and `deps` too.
+priv fn member(name: str, version: str, deps: str) -> Source {
+    let fields = if version.is_empty() { "" } else { ", version: \"$version\"" }
+    let list = std.text.join(["Dep { name: \"$dep\" }" for dep in deps.split_whitespace()], ", ")
+    Source { dir: "pkg/$name", manifest: "Package { name: \"$name\"$fields, deps: [$list] }" }
+}
+
+/// A change file with `bumps` such as `a: patch`, and the text `text`.
+priv fn change_file(bumps: str, text: str) -> str { "---\n${bumps.replace(", ", "\n")}\n---\n\n$text\n" }
+
+priv fn versions(files: Files) -> str {
+    try { versions_text(plan(files)?).replace(", no change waits for a release", "") } catch { e => e.message }
+}
+
+/// `files` after `edits`.
+priv fn applied(files: Files, edits: Vec<Edit>) -> Files {
+    let out = files.clone()
+    for edit in edits {
+        for i in 0..out.packages.len() {
+            let dir = out.packages[i].dir.clone()
+            if edit.path == file_of(dir, "package.blood") { out.packages[i].manifest = edit.new.clone() ?? "" }
+            if edit.path == file_of(dir, "CHANGELOG.md") { out.packages[i].changelog = edit.new.clone() }
+        }
+        if edit.path == PRE { out.pre = edit.new.clone() }
+        if edit.new is .None { out.changes.retain({ change => edit.path != ".toetag/${change.0}" }) }
+    }
+    out
+}
+
+const INDEPENDENT: str = "{\"fixed\": []}"
+
+test "all packages of a workspace have the same version" {
+    let files = Files {
+        workspace: true, packages: [member("a", "0.0.1", ""), member("b", "0.3.0", "a"), member("c", "0.0.1", ""), member("tools", "", "a")],
+        changes: [("x.md", change_file("a: patch, c: patch", "Both."))],
+    }
+    assert versions(files) == "a 0.0.1 -> 0.3.1\nb 0.3.0 -> 0.3.1\nc 0.0.1 -> 0.3.1\ntools has no version, so it gets no release"
+    let release = plan(files)?
+    assert release.one_tag
+    let texts = [edit.new.clone() ?? "deleted" for edit in release.edits]
+    let section = "## 0.3.1\n\n### Patch Changes\n\n"
+    assert texts == [
+        "# a\n\n$section- Both.\n", "# b\n\n$section- Updated dependencies: `a` 0.3.1\n", "# c\n\n$section- Both.\n", "deleted",
+        "Package { name: \"a\", version: \"0.3.1\", deps: [] }", "Package { name: \"b\", version: \"0.3.1\", deps: [Dep { name: \"a\" }] }",
+        "Package { name: \"c\", version: \"0.3.1\", deps: [] }",
+    ]
+    files.changes = [("x.md", change_file("b: minor", "Only b."))]
+    assert plan(files)?.edits[0].new == .Some("# a\n\n## 0.4.0\n\n$NO_CHANGES\n")
+}
+
+test "independent packages get a release if a package behind them changes" {
+    let packages: Vec<Source> = [
+        member("base", "0.0.1", ""), member("glue", "", "base"), member("lib", "1.0.0", "glue"), member("app", "2.0.0", "lib other"),
+        member("other", "0.1.0", ""), member("alone", "0.1.0", ""),
+    ]
+    let files = Files { workspace: true, packages, settings: .Some(INDEPENDENT), changes: [("x.md", change_file("base: major", "New."))] }
+    assert versions(files) == "base 0.0.1 -> 1.0.0\nglue has no version, so it gets no release\nlib 1.0.0 -> 1.0.1\napp 2.0.0 -> 2.0.1\nother 0.1.0\nalone 0.1.0"
+    let plan = plan(files)?
+    assert !plan.one_tag
+    assert plan.edits[1].new == .Some("# lib\n\n## 1.0.1\n\n### Patch Changes\n\n- Updated dependencies: `base` 1.0.0\n")
+    assert plan.edits[2].new == .Some("# app\n\n## 2.0.1\n\n### Patch Changes\n\n- Updated dependencies: `lib` 1.0.1\n")
+}
+
+test "groups share a version" {
+    let packages: Vec<Source> = [member("a", "0.0.1", ""), member("b", "0.5.0", ""), member("c", "1.0.0", ""), member("d", "1.2.0", ""), member("e", "0.0.1", "")]
+    let files = Files { workspace: true, packages, settings: .Some("{\"fixed\": [[\"a\", \"b\"]], \"linked\": [[\"c\", \"d\"]]}") }
+    for (bumps, want) in [
+        ("a: patch", "a 0.0.1 -> 0.5.1\nb 0.5.0 -> 0.5.1\nc 1.0.0\nd 1.2.0\ne 0.0.1"),
+        ("c: patch", "a 0.0.1\nb 0.5.0\nc 1.0.0 -> 1.2.1\nd 1.2.0\ne 0.0.1"),
+        ("c: patch, d: minor, e: patch", "a 0.0.1\nb 0.5.0\nc 1.0.0 -> 1.3.0\nd 1.2.0 -> 1.3.0\ne 0.0.1 -> 0.0.2"),
+    ] {
+        files.changes = [("x.md", change_file(bumps, "x"))]
+        assert versions(files) == want
+    }
+}
+
+test "ignored packages keep their version and their changes" {
+    let packages: Vec<Source> = [member("a", "0.0.1", ""), member("b", "0.0.1", "a"), member("c", "0.0.1", "b")]
+    let files = Files { workspace: true, packages, settings: .Some("{\"ignore\": [\"b\"]}") }
+    files.changes = [("x.md", change_file("b: minor", "x"))]
+    assert versions(files) == "a 0.0.1\nb 0.0.1\nc 0.0.1" && plan(files)?.edits.is_empty() && plan(files)?.changes.len() == 1
+    files.changes.push(("y.md", change_file("a: patch", "x")))
+    assert versions(files) == "a 0.0.1 -> 0.0.2\nb 0.0.1\nc 0.0.1 -> 0.0.2"
+    assert ![edit.path.clone() for edit in plan(files)?.edits].contains(".toetag/x.md")
+    files.changes = [("x.md", change_file("a: patch, b: minor", "x"))]
+    assert versions(files) == ".toetag/x.md is for ignored packages and for others; use one file for each kind"
+}
+
+test "wrong settings and names say what to do" {
+    let files = Files { workspace: true, packages: [member("a", "0.0.1", ""), member("tools", "", "")] }
+    for (settings, want) in [
+        ("{\"fixed\": [[\"x\"]]}", ".toetag/config.json names the package \"x\", which the workspace does not have; correct the name"),
+        ("{\"ignore\": [\"tools\"]}", ".toetag/config.json names the package \"tools\", which has no version; remove the name"),
+        ("{\"fixed\": [[\"a\"]], \"linked\": [[\"a\"]]}", ".toetag/config.json names the package \"a\" twice; remove one"),
+        ("{\"nope\": 1}", ".toetag/config.json is not valid: "), ("", ".toetag/config.json is not valid: "), ("{\"fixed\": [\"a\"]}", ".toetag/config.json is not valid: "),
+    ] {
+        assert versions(Files { settings: .Some(settings.clone()), ..files.clone() }).starts_with(want)
+    }
+    for (bumps, want) in [
+        ("x: patch", ".toetag/x.md is for the package \"x\", but the workspace has no such package; correct the name"),
+        ("tools: patch", ".toetag/x.md is for the package \"tools\", which has no version; add version: \"0.0.0\" to pkg/tools/package.blood"),
+    ] {
+        assert versions(Files { changes: [("x.md", change_file(bumps, "x"))], ..files.clone() }) == want
+    }
+    assert versions(demo_files([("x.md", change_file("x: patch", "x"))])) == ".toetag/x.md is for the package \"x\", but this repo has \"demo\"; correct the name"
+    assert versions(Files { workspace: true, packages: [member("a", "0.0.1", ""), Source { dir: "b", ..member("a", "0.0.1", "") }] }) == "two packages have the name a; rename one of them"
+    assert versions(Files { workspace: true, packages: [member("a", "", "")] }) == "no package of the workspace has a version; add version: \"0.0.0\" to its package.blood"
+    assert versions(Files { pre: .Some("{}"), ..demo_files([]) }).starts_with(".toetag/pre.json is not valid: ")
+}
+
+test "a package can use one in a folder with another name" {
+    let user = Source { dir: "b", manifest: "Package { name: \"b\", version: \"0.0.1\", deps: [Dep { name: \"x\", source: .Path { path: \"../pkg/a/\" } }] }" }
+    let files = Files { workspace: true, packages: [user, member("a", "0.0.1", ""), member("x", "0.0.1", "")], settings: .Some(INDEPENDENT) }
+    files.changes = [("x.md", change_file("a: patch", "x"))]
+    assert versions(files) == "b 0.0.1 -> 0.0.2\na 0.0.1 -> 0.0.2\nx 0.0.1"
+    files.changes = [("x.md", change_file("x: patch", "x"))]
+    assert versions(files) == "b 0.0.1\na 0.0.1\nx 0.0.1 -> 0.0.2"
+}
+
+/// A workspace of up to 6 packages. A package uses only earlier ones, so there is no cycle.
+priv fn draw_workspace(mut t: std.Tape) -> Files {
+    let packages: Vec<Source> = []
+    let names: Vec<str> = []
+    for i in 0..1 + t.pick(6) {
+        let deps = std.text.join([name.clone() for name in names if t.pick(3) == 0], " ")
+        let version = if i > 0 && t.pick(5) == 0 { "" } else { "${t.pick(2)}.${t.pick(3)}.${t.pick(3)}" }
+        packages.push(member("p$i", version, deps))
+        names.push("p$i")
+    }
+    let usable = [names[i].clone() for i in 0..names.len() if packages[i].manifest.contains("version")]
+    let groups: Vec<Vec<str>> = [[], [], []]
+    for name in usable { if t.bool() { groups[t.pick(3)].push(name.clone()) } }
+    // Not all packages can be ignored in the default settings.
+    let settings: Option<str> = [Option<str>.None, .Some(INDEPENDENT),
+        .Some("{\"fixed\": [${std.json.encode(groups[0])}], \"linked\": [${std.json.encode(groups[1])}], \"ignore\": ${std.json.encode(groups[2])}}")][t.pick(3)].clone()
+    let ignored: Vec<str> = if settings is .Some(s) && s.contains("ignore") { groups[2].clone() } else { [] }
+    Files { workspace: true, packages, settings, changes: draw_changes(mut t, "a", usable, ignored) }
+}
+
+priv fn draw_changes(mut t: std.Tape, prefix: str, names: Vec<str>, ignored: Vec<str>) -> Vec<(str, str)> {
+    let changes: Vec<(str, str)> = []
+    for i in 0..t.pick(4) {
+        let some = [name.clone() for name in names if !ignored.contains(name) && t.pick(3) == 0]
+        let bumps = std.text.join(["$name: ${[Bump.Patch, .Minor, .Major][t.pick(3)]}" for name in some], ", ")
+        changes.push(("$prefix$i.md", if some.is_empty() { EMPTY } else { change_file(bumps, "Text $prefix$i.") }))
+    }
+    changes
+}
+
+test "each release is higher, and no package behind it is left out" {
+    verify.property(seed: 11, trials: 3000) { mut t =>
+        let files = draw_workspace(mut t)
+        let plan = try { plan(files)? } catch { Error { .. } => return false }
+        let packages = plan.packages
+        let settings: Settings = try { read_json(SETTINGS, files.settings ?? "{}")? } catch { Error { .. } => return false }
+        let is_out = [package.version.is_none() || settings.ignore.contains(package.name) for package in packages]
+        for package in packages {
+            if package.next is .Some(next) && package.version is .Some(version) && next <= version { return false }
+        }
+        // The slow way: a package is touched if it changes, or if it uses a touched one.
+        let own = [files.changes.any({ change => change.1.contains("\n${package.name}: ") }) for package in packages]
+        let touched = own.clone()
+        for i in 0..packages.len() { for dep in packages[i].deps { if index_of(packages, dep.name) is .Some(u) && touched[u] { touched[i] = true } } }
+        for i in 0..packages.len() {
+            if is_out[i] && packages[i].next.is_some() || !is_out[i] && touched[i] && packages[i].next.is_none() { return false }
+            // Without groups, there is no other reason for a release.
+            if files.settings == .Some(INDEPENDENT) && packages[i].next.is_some() != (touched[i] && !is_out[i]) { return false }
+        }
+        let groups: Vec<Vec<str>> = settings.fixed ?? if settings.linked.is_empty() { [[package.name.clone() for package in packages if package.version.is_some() && !settings.ignore.contains(package.name)]] } else { [] }
+        for group in groups {
+            for name in group { if index_of(packages, name) is .Some(i) && index_of(packages, group[0]) is .Some(first) && packages[i].next != packages[first].next { return false } }
+        }
+        for group in settings.linked {
+            let got = [packages[index_of(packages, name) ?? 0].next.clone() for name in group].filter { next => next.is_some() }
+            if got.any({ next => next != got[0] }) { return false }
+        }
+        // The versions come last, so that a release that stops is found.
+        let first = plan.edits.find_index({ edit => edit.path.ends_with("package.blood") }) ?? plan.edits.len()
+        plan.edits[first..].all { edit => edit.path.ends_with("package.blood") }
+    }
+}
+
+/// The next version of each package, sorted by name.
+priv fn nexts(files: Files) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = try { [(package.name.clone(), "${package.next}") for package in plan(files)?.packages] } catch { Error { .. } => [] }
+    all.sort()
+    all
+}
+
+test "the order of the change files and of the packages does not matter" {
+    verify.property(seed: 12, trials: 1500) { mut t =>
+        let files = draw_workspace(mut t)
+        let other = files.clone()
+        for list in 0..other.packages.len() { other.packages.swap(list, t.pick(other.packages.len())) }
+        nexts(files) == nexts(other) && !nexts(files).is_empty()
+    }
+}
+
+test "pre-releases end in the same release as all changes at once" {
+    let releases: u64 = 0
+    verify.property(seed: 13, trials: 2000) { mut t =>
+        let start = draw_workspace(mut t)
+        let ignored = try { read_json<Settings>(SETTINGS, start.settings ?? "{}")?.ignore } catch { Error { .. } => return false }
+        let usable = [package.dir[4..].clone() for package in start.packages if package.manifest.contains("version")]
+        try {
+            let once = start.clone()
+            let files = Files { pre: .Some("{\"tag\":\"rc\"}"), ..start.clone() }
+            for round in 0..1 + t.pick(3) {
+                let changes = draw_changes(mut t, "r$round", usable, ignored)
+                once.changes.append_cloned(changes)
+                files.changes.append_cloned(changes)
+                let step = plan(files)?
+                for package in step.packages {
+                    if package.next is .Some(next) && (package.version is .Some(version) && next <= version || !next.pre.as_str().starts_with("rc.")) { return false }
+                }
+                files = applied(files, step.edits)
+                // The same changes give no second pre-release.
+                if !plan(files)?.edits.is_empty() { return false }
+            }
+            files.pre = .Some((files.pre ?? "").replace("\"exit\":false", "\"exit\":true").replace("{\"tag\":\"rc\"}", "{\"tag\":\"rc\",\"exit\":true}"))
+            let stable = applied(files, plan(files)?.edits)
+            let want = plan(once)?
+            let direct = applied(once, want.edits)
+            if stable.pre.is_some() || stable.changes != direct.changes { return false }
+            for i in 0..want.packages.len() {
+                if stable.packages[i].manifest != direct.packages[i].manifest { return false }
+                let next = want.packages[i].next.clone() ?? continue
+                releases += 1
+                let text = section_text(direct.packages[i].changelog ?? "", next.to_str())
+                if text is .None || section_text(stable.packages[i].changelog ?? "", next.to_str()) != text { return false }
+            }
+            true
+        } catch { Error { .. } => false }
+    }
+    assert releases > 1000
+}

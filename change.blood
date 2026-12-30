@@ -23,8 +23,8 @@ impl Show for Bump {
 @derive(Eq, Show)
 pub struct Change {
     file: str
-    /// `.None` if the change needs no release.
-    bump: Option<Bump>
+    /// Each package that changes, and how far. Empty if the change needs no release.
+    bumps: Vec<(str, Bump)>
     text: str
 }
 
@@ -34,13 +34,13 @@ priv fn is_change_file(name: str) -> bool {
     lower.ends_with(".md") && !lower.starts_with(".") && lower != "readme.md"
 }
 
-/// Reads the change file `file` of the package `package`.
-priv fn parse_change(file: str, source: str, package: str) -> Change fails { Error } {
+/// Reads the change file `file`. The errors show how to use it for the package `example`.
+priv fn parse_change(file: str, source: str, example: str) -> Change fails { Error } {
     let path = ".toetag/$file"
     let text = unix_lines(source)
     let start = line_end(text, 0)
     if text[text_start(text)..start].trim_end_view() != "---" {
-        fail Error { message: "$path does not start with a line ---; add ---, \"$package\": patch and --- above the text" }
+        fail Error { message: "$path does not start with a line ---; add ---, \"$example\": patch and --- above the text" }
     }
     let (end, rest) = loop (at: u64 = start) {
         if at == text.len() {
@@ -50,38 +50,35 @@ priv fn parse_change(file: str, source: str, package: str) -> Change fails { Err
         if text[at..next].trim_end_view() == "---" { break (at, next) }
         continue(next)
     }
-    let bump = parse_bump(path, text[start..end], package)?
+    let bumps = parse_bumps(path, text[start..end], example)?
     let body = clean(text[rest..])
-    if bump.is_some() && body.is_empty() {
+    if !bumps.is_empty() && body.is_empty() {
         fail Error { message: "$path has no text; write what changed below the second line ---" }
     }
-    Change { file: file.clone(), bump, text: body }
+    Change { file: file.clone(), bumps, text: body }
 }
 
-/// The bump that the lines between `---` give to `package`.
-priv fn parse_bump(path: str, front: str, package: str) -> Option<Bump> fails { Error } {
+/// The packages and bumps between the lines `---`.
+priv fn parse_bumps(path: str, front: str, example: str) -> Vec<(str, Bump)> fails { Error } {
     let doc = try {
         yaml.parse_with(front, yaml.Options { allow_duplicate_keys: false, ..yaml.Options.default() })?
     } catch {
         // The front matter starts in line 2 of the file.
         e => fail Error { message: "$path has invalid YAML in line ${e.line + 1}: ${e.msg}" },
     }
-    let .Some(root) = doc.root_id() else { return .None }
+    let bumps: Vec<(str, Bump)> = []
+    let .Some(root) = doc.root_id() else { return bumps }
     if doc.kind(root) != .Map {
-        fail Error { message: "$path must have a line \"$package\": patch between the lines ---, or nothing" }
+        fail Error { message: "$path must have a line \"$example\": patch between the lines ---, or nothing" }
     }
-    let bump: Option<Bump> = .None
     for i in 0..doc.pair_count(root) {
-        let name = text_at(doc, root, 2 * i)
-        if name != package {
-            fail Error { message: "$path is for the package \"$name\", but this repo has \"$package\"; correct the name" }
-        }
         let word = text_at(doc, root, 2 * i + 1)
-        bump = .Some(try { Bump.parse(word)? } catch {
+        let bump = try { Bump.parse(word)? } catch {
             _ => fail Error { message: "$path has the bump \"$word\"; use patch, minor or major" },
-        })
+        }
+        bumps.push((text_at(doc, root, 2 * i), bump))
     }
-    bump
+    bumps
 }
 
 /// The text of a key or value, or nothing if it is a list or a map.
@@ -91,8 +88,10 @@ priv fn text_at(doc: yaml.Doc, map: yaml.NodeId, i: u64) -> str {
 }
 
 /// The content of a change file. `clean` the text first.
-priv fn render_change(package: str, bump: Option<Bump>, text: str) -> str {
-    let out = if bump is .Some(b) { "---\n\"$package\": $b\n---\n" } else { "---\n---\n" }
+priv fn render_change(bumps: Vec<(str, Bump)>, text: str) -> str {
+    let out = "---\n"
+    for (package, bump) in bumps { out.push("\"$package\": $bump\n") }
+    out.push("---\n")
     if !text.is_empty() { out.push("\n$text\n") }
     out
 }
@@ -116,13 +115,4 @@ priv fn text_start(source: str) -> u64 { if source.starts_with("\u{feff}") { 3 }
 /// Where the line at `from` ends, after its `\n`.
 priv fn line_end(text: str, from: u64) -> u64 {
     try { text.find_from("\n", from)? + 1 } catch { NotFound { .. } => text.len() }
-}
-
-/// Raises `version` as SemVer says, also below 1.0.0: a minor change turns 0.0.1 into 0.1.0.
-priv fn raise(version: semver.Version, bump: Bump) -> semver.Version fails { std.Overflow } {
-    match bump {
-        .Patch => semver.Version.new(version.major, version.minor, version.patch.checked_add(1)?),
-        .Minor => semver.Version.new(version.major, version.minor.checked_add(1)?, 0),
-        .Major => semver.Version.new(version.major.checked_add(1)?, 0, 0),
-    }
 }

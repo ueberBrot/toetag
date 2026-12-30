@@ -75,24 +75,26 @@ priv fn section_text(source: str, version: str) -> Option<str> {
 const KEPT_TEXTS: str = "CHANGELOG.md has the texts of deleted files that git does not know, and if it is new, delete it last"
 
 /// Fails if the first section is not a version, or a newer one than `package.blood` has.
-priv fn check_newest(source: str, version: semver.Version) fails { Error } {
-    let first = find_section(source, .None) ?? return
+priv fn check_newest(package: Package) fails { Error } {
+    let version = package.version ?? return
+    let path = file_of(package.dir, "CHANGELOG.md")
+    let first = find_section(package.files.changelog ?? "", .None) ?? return
     let newest = try { semver.Version.parse(first.title)? } catch {
-        _ => fail Error { message: "CHANGELOG.md has the heading ${first.title}, which is not a version; toetag needs headings such as ## 0.0.1" },
+        _ => fail Error { message: "$path has the heading ${first.title}, which is not a version; toetag needs headings such as ## 0.0.1" },
     }
     if newest > version {
-        fail Error { message: "CHANGELOG.md has $newest, but package.blood has $version; if toetag version was stopped, restore the files with git ($KEPT_TEXTS), or else make the versions equal" }
+        fail Error { message: "$path has $newest, but ${file_of(package.dir, "package.blood")} has $version; if toetag version was stopped, restore the files with git ($KEPT_TEXTS), or else make the versions equal" }
     }
 }
 
 /// The text of a section: the changes, the biggest bump first.
-priv fn render_changes(changes: [Change]) -> str {
+priv fn render_changes(changes: Vec<(Bump, str)>) -> str {
     let out = ""
     // One blank line between the changes if one of them has more than one line.
-    let gap = if changes.any({ c => c.text.contains("\n") }) { "\n\n" } else { "\n" }
+    let gap = if changes.any({ c => c.1.contains("\n") }) { "\n\n" } else { "\n" }
     let kinds: [(Bump, str); 3] = [(.Major, "Major"), (.Minor, "Minor"), (.Patch, "Patch")]
     for (bump, title) in kinds {
-        let items = [list_item(c.text) for c in changes if c.bump == .Some(bump)]
+        let items = [list_item(c.1) for c in changes if c.0 == bump]
         if items.is_empty() { continue }
         if !out.is_empty() { out.push("\n\n") }
         out.push("### $title Changes\n\n")
@@ -114,14 +116,15 @@ priv fn list_item(text: str) -> str {
     out
 }
 
-/// `CHANGELOG.md` with a new section above the others. `source` is `.None` if there is no file yet.
-priv fn add_section(source: Option<str>, package: str, version: str, text: str) -> str fails { Error } {
-    let old = source ?? ""
+/// The changelog of `package` with a new section above the others.
+priv fn add_section(package: Package, version: str, text: str) -> str fails { Error } {
+    let path = file_of(package.dir, "CHANGELOG.md")
+    let old = package.files.changelog ?? ""
     if section_text(old, version).is_some() {
-        fail Error { message: "CHANGELOG.md already has a section for $version; delete it, or correct the version in package.blood" }
+        fail Error { message: "$path already has a section for $version; delete it, or correct the version in ${file_of(package.dir, "package.blood")}" }
     }
     let section = "## $version\n\n$text\n"
-    if old.trim_view().is_empty() { return "# $package\n\n$section" }
+    if old.trim_view().is_empty() { return "# ${package.name}\n\n$section" }
     if old.contains("\r\n") { section = section.replace("\n", "\r\n") }
     let newline = if old.contains("\r\n") { "\r\n" } else { "\n" }
     let out = if find_section(old, .None) is .Some(first) {
@@ -130,7 +133,7 @@ priv fn add_section(source: Option<str>, package: str, version: str, text: str) 
         "${old.trim_end_view()}$newline$newline$section"
     }
     if (section_text(out, version) ?? "") != text {
-        fail Error { message: "CHANGELOG.md has a code block or an HTML comment that does not end; close it" }
+        fail Error { message: "$path has a code block or an HTML comment that does not end; close it" }
     }
     out
 }

@@ -3,9 +3,13 @@ namespace toetag
 
 /// What a release reads. A file that does not exist is `.None`.
 priv struct Files {
-    manifest: str
+    /// Whether there is a `workspace.blood`.
+    workspace: bool = false
+    packages: Vec<Source>
+    /// The README of a workspace without a package in its first folder.
     readme: Option<str> = .None
-    changelog: Option<str> = .None
+    settings: Option<str> = .None
+    pre: Option<str> = .None
     /// The name and content of each change file.
     changes: Vec<(str, str)> = []
 }
@@ -15,49 +19,225 @@ priv struct Files {
 priv struct Edit { path: str, old: Option<str>, new: Option<str> }
 
 priv struct Plan {
-    package: Package
+    workspace: bool
+    packages: Vec<Package>
+    /// The changes that no release has yet.
     changes: Vec<Change>
-    /// `.None` if no change needs a release.
-    next: Option<semver.Version>
+    /// Whether one tag `v<version>` is for all packages.
+    one_tag: bool
     /// What `toetag version` does to the files.
     edits: Vec<Edit>
 }
 
+const SETTINGS: str = ".toetag/config.json"
+const PRE: str = ".toetag/pre.json"
+
+/// The text for a package that gets a new version only because others do.
+const NO_CHANGES: str = "### Patch Changes\n\n- No changes in this package."
+
 /// Checks all files and returns what a release would do. Without a waiting change, this still
 /// checks that the versions in the files fit together.
 priv fn plan(files: Files) -> Plan fails { Error } {
-    let package = parse_package(files.manifest)?
-    let changes: Vec<Change> = []
-    let bump: Option<Bump> = .None
+    let packages = parse_packages(files)?
+    let settings: Settings = read_json(SETTINGS, files.settings ?? "{}")?
+    let groups = make_groups(settings, packages)?
+    let pre: Option<Pre> = if files.pre is .Some(source) { .Some(read_json(PRE, source)?) } else { .None }
+    let tag: Option<str> = if pre is .Some(p) && !p.exit { .Some(p.tag.clone()) } else { .None }
+    let used = if pre is .Some(p) { p.used.clone() } else { [] }
+
+    // The changes that no release has yet, and those that go into the next one.
+    let waiting: Vec<Change> = []
+    let released: Vec<Change> = []
     for (name, source) in files.changes {
-        let change = parse_change(name, source, package.name)?
-        // `.None` is less than each bump.
-        bump = std.num.max(bump, change.bump)
-        changes.push(move change)
+        let change = parse_change(name, source, packages[0].name)?
+        let ignored = check_packages(change, files, packages, settings)?
+        let is_used = used.contains(name)
+        if !is_used { waiting.push(change.clone()) }
+        if !ignored && (!is_used || tag.is_none()) { released.push(move change) }
     }
-    let next = if bump is .Some(b) {
-        try { raise(package.version, b)? } catch {
-            _ => fail Error { message: "package.blood has the version ${package.version}, which is too big to raise" },
+
+    // A package gets a bump from its own changes, and at least a patch if it uses one that changes.
+    let bumps = [Option<Bump>.None for _ in packages]
+    for change in released {
+        if used.contains(change.file) { continue }
+        for (name, bump) in change.bumps {
+            let i = index_of(packages, name) ?? continue
+            bumps[i] = std.num.max(bumps[i], .Some(bump))
         }
-    } else { package.version.clone() }
-    // The changelog changes first and `package.blood` last. If the user stops `toetag version`, the
-    // next run finds that they disagree, and releases no change twice.
-    if files.changelog is .Some(text) { check_newest(text, package.version)? }
+    }
+    if tag.is_none() && pre.is_some() {
+        for i in 0..packages.len() {
+            if packages[i].version is .Some(version) && version.is_prerelease() { bumps[i] = std.num.max(bumps[i], .Some(.Patch)) }
+        }
+    }
+    let uses = [used_packages(package, packages) for package in packages]
+    spread(mut bumps, uses, groups)
+    for group in groups { raise_group(mut packages, bumps, group, tag)? }
+
+    for package in packages { check_newest(package)? }
+    let one_tag = !files.workspace || groups.len() == 1 && groups[0].fixed
+    let edits = make_edits(files, packages, uses, bumps, released, one_tag)?
+    Plan { workspace: files.workspace, packages, changes: waiting, one_tag, edits }
+}
+
+priv fn parse_packages(files: Files) -> Vec<Package> fails { Error } {
+    let packages: Vec<Package> = []
+    for source in files.packages {
+        let package = parse_package(source)?
+        if index_of(packages, package.name).is_some() {
+            fail Error { message: "two packages have the name ${package.name}; rename one of them" }
+        }
+        packages.push(move package)
+    }
+    if !files.workspace && packages[0].version.is_none() {
+        fail Error { message: "package.blood has no version; add version: \"0.0.0\"" }
+    }
+    if packages.all({ package => package.version.is_none() }) {
+        fail Error { message: "no package of the workspace has a version; add version: \"0.0.0\" to its package.blood" }
+    }
+    packages
+}
+
+priv fn index_of(packages: Vec<Package>, name: str) -> Option<u64> {
+    for i in 0..packages.len() { if packages[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// Fails if a package of `change` does not exist or can't have a release. Returns whether the
+/// change is only for ignored packages.
+priv fn check_packages(change: Change, files: Files, packages: Vec<Package>, settings: Settings) -> bool fails { Error } {
+    let path = ".toetag/${change.file}"
+    let ignored: u64 = 0
+    for (name, _) in change.bumps {
+        let .Some(i) = index_of(packages, name) else {
+            let have = if files.workspace { "the workspace has no such package" } else { "this repo has \"${packages[0].name}\"" }
+            fail Error { message: "$path is for the package \"$name\", but $have; correct the name" }
+        }
+        if packages[i].version.is_none() {
+            fail Error { message: "$path is for the package \"$name\", which has no version; add version: \"0.0.0\" to ${file_of(packages[i].dir, "package.blood")}" }
+        }
+        if settings.ignore.contains(name) { ignored += 1 }
+    }
+    if ignored > 0 && ignored < change.bumps.len() {
+        fail Error { message: "$path is for ignored packages and for others; use one file for each kind" }
+    }
+    ignored > 0
+}
+
+/// The packages in `packages` that `package` uses.
+priv fn used_packages(package: Package, packages: Vec<Package>) -> Vec<u64> {
+    let uses: Vec<u64> = []
+    for dep in package.deps {
+        for i in 0..packages.len() {
+            let is_dep = if dep.folder is .Some(folder) {
+                std.path.normalize(std.path.join("/${package.dir}", folder)) == std.path.normalize("/${packages[i].dir}")
+            } else { dep.name == packages[i].name }
+            if is_dep { uses.push(i) }
+        }
+    }
+    uses
+}
+
+/// Gives a patch to each package that uses a package with a bump, and the biggest bump of a fixed
+/// group to all of it, until nothing changes. Goes through packages without a release too: whoever
+/// installs a package gets all packages behind it from the same commit.
+priv fn spread(mut bumps: Vec<Option<Bump>>, uses: Vec<Vec<u64>>, groups: Vec<Group>) {
+    loop {
+        let before = bumps.clone()
+        for i in 0..bumps.len() {
+            if uses[i].any({ used => bumps[used].is_some() }) { bumps[i] = std.num.max(bumps[i], .Some(.Patch)) }
+        }
+        for group in groups {
+            if !group.fixed { continue }
+            let top = biggest(bumps, group)
+            for i in group.packages { bumps[i] = top }
+        }
+        if bumps == before { return }
+    }
+}
+
+priv fn biggest(bumps: Vec<Option<Bump>>, group: Group) -> Option<Bump> {
+    let top: Option<Bump> = .None
+    for i in group.packages { top = std.num.max(top, bumps[i]) }
+    top
+}
+
+/// Sets the next version of the packages in `group` that have a bump. It is higher than all
+/// versions of the group.
+priv fn raise_group(mut packages: Vec<Package>, bumps: Vec<Option<Bump>>, group: Group, tag: Option<str>) fails { Error } {
+    let .Some(bump) = biggest(bumps, group) else { return }
+    let top: Option<semver.Version> = .None
+    for i in group.packages { top = std.num.max(top, packages[i].version.clone()) }
+    let current = top ?? return
+    let next = next_version(current, bump, tag)?
+    if next <= current {
+        fail Error { message: "the next version $next is not higher than $current; choose a name that comes later in the alphabet for toetag pre enter" }
+    }
+    for i in group.packages { if bumps[i].is_some() { packages[i].next = .Some(next.clone()) } }
+}
+
+/// What a release does to the files. The changelogs come first and the versions last: if the user
+/// stops `toetag version`, the next run finds that they disagree, and releases no change twice.
+priv fn make_edits(
+    files: Files, packages: Vec<Package>, uses: Vec<Vec<u64>>, bumps: Vec<Option<Bump>>, released: Vec<Change>, one_tag: bool,
+) -> Vec<Edit> fails { Error } {
     let edits: Vec<Edit> = []
-    if bump.is_some() {
-        let changelog = add_section(files.changelog, package.name, next.to_str(), render_changes(changes))?
-        edits.push(Edit { path: "CHANGELOG.md", old: files.changelog.clone(), new: .Some(changelog) })
+    for i in 0..packages.len() {
+        let next = packages[i].next.clone() ?? continue
+        let own: Vec<(Bump, str)> = []
+        for change in released {
+            for (name, bump) in change.bumps { if name == packages[i].name { own.push((bump, change.text.clone())) } }
+        }
+        let text = if !own.is_empty() { render_changes(own) } else {
+            let updated: Vec<u64> = []
+            find_updated(i, packages, uses, bumps, mut updated, mut [i])
+            let names = ["`${packages[u].name}` ${packages[u].next ?? continue}" for u in updated]
+            if names.is_empty() { NO_CHANGES } else { "### Patch Changes\n\n- Updated dependencies: ${std.text.join(names, ", ")}" }
+        }
+        let changelog = add_section(packages[i], next.to_str(), text)?
+        edits.push(Edit { path: file_of(packages[i].dir, "CHANGELOG.md"), old: packages[i].files.changelog.clone(), new: .Some(changelog) })
     }
-    if files.readme is .Some(old) {
-        let readme = set_readme_version(old, package, next)?
-        if readme != old { edits.push(Edit { path: "README.md", old: .Some(old.clone()), new: .Some(readme) }) }
+    let readmes = [(file_of(package.dir, "README.md"), package.files.readme.clone()) for package in packages]
+    readmes.push(("README.md", files.readme.clone()))
+    for (path, text) in readmes {
+        let old = text.clone() ?? continue
+        let new = set_installs(path, old, packages, one_tag)?
+        if new != old { edits.push(Edit { path: path.clone(), old: .Some(old.clone()), new: .Some(new) }) }
     }
-    for (name, source) in files.changes {
-        edits.push(Edit { path: ".toetag/$name", old: .Some(source.clone()), new: .None })
+    edits.append_move(clean_up(files, released)?)
+    for package in packages {
+        let next = package.next.clone() ?? continue
+        let old = package.version.clone() ?? continue
+        let manifest = splice(package.files.manifest, package.at, old.formatted_len(), next.to_str())
+        edits.push(Edit { path: file_of(package.dir, "package.blood"), old: .Some(package.files.manifest.clone()), new: .Some(manifest) })
     }
-    if bump.is_some() {
-        let manifest = splice(files.manifest, package.at, package.version.formatted_len(), next.to_str())
-        edits.push(Edit { path: "package.blood", old: .Some(files.manifest.clone()), new: .Some(manifest) })
+    edits
+}
+
+/// Finds the nearest packages with a new version behind package `at`.
+priv fn find_updated(at: u64, packages: Vec<Package>, uses: Vec<Vec<u64>>, bumps: Vec<Option<Bump>>, mut updated: Vec<u64>, mut seen: Vec<u64>) {
+    for i in uses[at] {
+        if seen.contains(i) || bumps[i].is_none() { continue }
+        seen.push(i)
+        if packages[i].next.is_some() { updated.push(i) } else { find_updated(i, packages, uses, bumps, mut updated, mut seen) }
     }
-    Plan { package, changes, next: if bump.is_some() { .Some(next) } else { .None }, edits }
+}
+
+/// Deletes the change files of a release. A pre-release keeps them for the stable release, and only
+/// notes that it has them.
+priv fn clean_up(files: Files, released: Vec<Change>) -> Vec<Edit> fails { Error } {
+    let edits: Vec<Edit> = []
+    let source = files.pre ?? "{\"tag\":\"\",\"exit\":true}"
+    let pre: Pre = read_json(PRE, source)?
+    for (name, text) in files.changes {
+        let .Some(change) = released.find({ c => c.file == name }) else { continue }
+        if pre.exit || change.bumps.is_empty() {
+            edits.push(Edit { path: ".toetag/$name", old: .Some(text.clone()), new: .None })
+        } else { pre.used.push(name.clone()) }
+    }
+    if files.pre is .Some(old) {
+        let new = if pre.exit { Option<str>.None } else { Option<str>.Some(render_pre(pre)) }
+        if new != files.pre { edits.push(Edit { path: PRE, old: .Some(old.clone()), new }) }
+    }
+    edits
 }

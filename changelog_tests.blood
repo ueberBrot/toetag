@@ -1,15 +1,18 @@
 namespace toetag
 
-priv fn change(bump: Bump, text: str) -> Change { Change { file: "a.md", bump: .Some(bump), text: text.clone() } }
+priv fn with_changelog(source: Option<str>) -> Package {
+    let version = semver.Version.new(0, 0, 9)
+    Package { dir: "", name: "demo", version: .Some(version), at: 0, deps: [], files: Source { manifest: "", changelog: source.clone() } }
+}
 
 priv fn added(source: Option<str>, version: str, text: str) -> str {
-    try { add_section(source, "demo", version, text)? } catch { e => e.message }
+    try { add_section(with_changelog(source), version, text)? } catch { e => e.message }
 }
 
 test "a section has the biggest changes first" {
-    assert render_changes([change(.Patch, "Fix a."), change(.Minor, "Add b."), change(.Patch, "Fix c."), change(.Major, "Remove d.")])
+    assert render_changes([(.Patch, "Fix a."), (.Minor, "Add b."), (.Patch, "Fix c."), (.Major, "Remove d.")])
         == "### Major Changes\n\n- Remove d.\n\n### Minor Changes\n\n- Add b.\n\n### Patch Changes\n\n- Fix a.\n- Fix c."
-    assert render_changes([change(.Patch, "Fix a.\n\n- x\n  y"), Change { file: "b.md", bump: .None, text: "Tests." }, change(.Patch, "Fix c.")])
+    assert render_changes([(.Patch, "Fix a.\n\n- x\n  y"), (.Patch, "Fix c.")])
         == "### Patch Changes\n\n- Fix a.\n\n  - x\n    y\n\n- Fix c."
     assert list_item("Run:\n\n\tmake") == "-   Run:\n\n    \tmake"
 }
@@ -41,7 +44,7 @@ test "a changelog that can't take the section says what to do" {
 }
 
 priv fn newest(source: str) -> str {
-    try { check_newest(source, semver.Version.new(0, 0, 9))?; "ok" } catch { e => e.message }
+    try { check_newest(with_changelog(.Some(source.clone())))?; "ok" } catch { e => e.message }
 }
 
 test "a changelog must fit to package.blood" {
@@ -80,10 +83,10 @@ test "each text survives the way into the changelog and back" {
     verify.property(seed: 5, trials: 5000) { mut t =>
         let texts = [clean(draw_text(mut t)) for _ in 0..1 + t.pick(3)].filter { text => !text.is_empty() }
         if texts.is_empty() { return true }
-        let changes: Vec<Change> = [change([Bump.Patch, .Minor, .Major][t.pick(3)], text) for text in texts]
+        let changes: Vec<(Bump, str)> = [([Bump.Patch, .Minor, .Major][t.pick(3)], text.clone()) for text in texts]
         let body = render_changes(changes)
         let old = ["", "# demo\n\n## 0.0.1\n\n- a\n", "# demo\r\n\r\n## 0.0.1\r\n\r\n- a\r\n"][t.pick(3)].clone()
-        let source = try { add_section(.Some(old.clone()), "demo", "0.0.2", body)? } catch { Error { .. } => return false }
+        let source = try { add_section(with_changelog(.Some(old.clone())), "0.0.2", body)? } catch { Error { .. } => return false }
         // The old sections stay byte for byte, and the new one has nothing but the changes.
         if !old.is_empty() && section_text(source, "0.0.1") != .Some("- a") { return false }
         if section_text(source, "0.0.2") != .Some(body) || sections(source).len() != if old.is_empty() { 1 } else { 2 } { return false }

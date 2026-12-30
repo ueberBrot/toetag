@@ -1,0 +1,66 @@
+/// The files `.toetag/config.json` and `.toetag/pre.json`.
+namespace toetag
+
+/// The settings of a workspace. Each package is in one list at most.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct Settings {
+    /// Groups of packages that always have the same version.
+    fixed: Option<Vec<Vec<str>>>
+    /// Groups of packages that get the same version if they change in the same release.
+    linked: Vec<Vec<str>> = []
+    /// Packages that get no release.
+    ignore: Vec<str> = []
+}
+
+/// Pre-releases since the last stable release.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct Pre {
+    tag: str
+    /// Whether the next release is a stable one.
+    exit: bool = false
+    /// The change files that are in a pre-release already. The stable release needs them again.
+    used: Vec<str> = []
+}
+
+/// Packages that get the same version.
+priv struct Group {
+    /// Whether a new version of one is a new version of all.
+    fixed: bool
+    packages: Vec<u64>
+}
+
+priv fn read_json<T: std.Json>(path: str, source: str) -> T fails { Error } {
+    try { std.json.decode<T>(source)? } catch { e => fail Error { message: "$path is not valid: ${e.format_in(source)}" } }
+}
+
+priv fn render_pre(pre: Pre) -> str { "${std.json.encode(pre)}\n" }
+
+/// Puts each package that can have a release into a group. Without `fixed` and `linked`, all of them
+/// have the same version: nobody can use two packages from different commits of a repo if both use
+/// a third one.
+priv fn make_groups(settings: Settings, packages: Vec<Package>) -> Vec<Group> fails { Error } {
+    let groups: Vec<Group> = []
+    let listed: Vec<str> = []
+    let lists: Vec<(bool, Vec<str>)> = [(true, names.clone()) for names in settings.fixed ?? []]
+    for names in settings.linked { lists.push((false, names.clone())) }
+    lists.push((false, settings.ignore.clone()))
+    for at in 0..lists.len() {
+        let (fixed, names) = lists[at].clone()
+        let group: Vec<u64> = []
+        for name in names {
+            let i = index_of(packages, name) ?? fail Error { message: "$SETTINGS names the package \"$name\", which the workspace does not have; correct the name" }
+            if packages[i].version.is_none() { fail Error { message: "$SETTINGS names the package \"$name\", which has no version; remove the name" } }
+            if listed.contains(name) { fail Error { message: "$SETTINGS names the package \"$name\" twice; remove one" } }
+            listed.push(name.clone())
+            group.push(i)
+        }
+        // The last list is the one of the ignored packages.
+        if at + 1 < lists.len() { groups.push(Group { fixed, packages: group }) }
+    }
+    let rest = [i for i in 0..packages.len() if packages[i].version.is_some() && !listed.contains(packages[i].name)]
+    if settings.fixed is .None && settings.linked.is_empty() { return [Group { fixed: true, packages: rest }] }
+    for i in rest { groups.push(Group { fixed: true, packages: [i] }) }
+    groups
+}

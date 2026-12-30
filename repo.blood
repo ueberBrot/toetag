@@ -2,8 +2,9 @@
 namespace toetag
 
 priv struct Repo {
-    /// The folder with `package.blood`.
+    /// The folder with `workspace.blood`, or else the one with `package.blood`.
     dir: str
+    workspace: bool
     /// The root folder of the Git repo, if there is one.
     git: Option<str>
 }
@@ -11,39 +12,54 @@ priv struct Repo {
 /// A bigger file is a mistake or an attack.
 const MAX_FILE: u64 = 16_777_216
 
-/// Finds the package of the folder `start`: in it or above it, but not above the Git repo.
+/// Finds the package or the workspace of the folder `start`: in it or above it, but not above the
+/// Git repo.
 priv fn find_repo(start: str) -> Repo needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let at = std.sys.Fs.resolve(start)?
-    let dir: Option<str> = .None
+    let package: Option<str> = .None
+    let workspace: Option<str> = .None
     let git: Option<str> = .None
-    while true {
-        let workspace = std.path.join(at, "workspace.blood")
-        if std.sys.Fs.exists(workspace)? {
-            fail Error { message: "$workspace makes this a workspace, but toetag supports only one package per repo" }
-        }
-        if dir.is_none() && std.sys.Fs.exists(std.path.join(at, "package.blood"))? { dir = .Some(at.clone()) }
+    loop {
+        if package.is_none() && std.sys.Fs.exists(std.path.join(at, "package.blood"))? { package = .Some(at.clone()) }
+        if workspace.is_none() && std.sys.Fs.exists(std.path.join(at, "workspace.blood"))? { workspace = .Some(at.clone()) }
         if std.sys.Fs.exists(std.path.join(at, ".git"))? {
             git = .Some(at)
             break
         }
         at = std.path.parent(at) ?? break
     }
-    let .Some(found) = dir else {
-        fail Error { message: "no package.blood here or in a folder above; run toetag in a Blood package" }
-    }
-    Repo { dir: found.clone(), git }
+    let dir = workspace.clone() ?? package ?? fail Error { message: "no package.blood here or in a folder above; run toetag in a Blood package" }
+    Repo { dir, workspace: workspace.is_some(), git }
 }
 
-priv fn read_package(repo: Repo) -> Package needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    parse_package(read_file(repo, "package.blood")? ?? "")?
+/// The files of each package.
+priv fn read_sources(repo: Repo) -> Vec<Source> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let dirs: Vec<str> = [""]
+    if repo.workspace { dirs = find_members(repo.dir, read_file(repo, "workspace.blood")? ?? "")? }
+    let sources: Vec<Source> = []
+    for dir in dirs {
+        sources.push(Source {
+            dir: dir.clone(),
+            manifest: read_file(repo, file_of(dir, "package.blood"))? ?? "",
+            readme: read_file(repo, file_of(dir, "README.md"))?,
+            changelog: read_file(repo, file_of(dir, "CHANGELOG.md"))?,
+        })
+    }
+    sources
 }
 
 /// Reads all files that a release needs.
 priv fn read_files(repo: Repo) -> Files needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let packages = read_sources(repo)?
+    let has_root = packages[0].dir.is_empty()
+    // A symbolic link for `.toetag` could lead out of the repo.
+    let has_settings = has_folder(repo)?
     Files {
-        manifest: read_file(repo, "package.blood")? ?? "",
-        readme: read_file(repo, "README.md")?,
-        changelog: read_file(repo, "CHANGELOG.md")?,
+        workspace: repo.workspace,
+        packages,
+        readme: if has_root { .None } else { read_file(repo, "README.md")? },
+        settings: if has_settings { read_file(repo, SETTINGS)? } else { .None },
+        pre: if has_settings { read_file(repo, PRE)? } else { .None },
         changes: read_changes(repo)?,
     }
 }
@@ -59,6 +75,7 @@ priv fn read_changes(repo: Repo) -> Vec<(str, str)> needs { std.sys.Fs } fails {
         if !is_change_file(entry.name) { continue }
         if read_file(repo, ".toetag/${entry.name}")? is .Some(text) { changes.push((entry.name.clone(), text.clone())) }
     }
+    changes.sort()
     changes
 }
 
@@ -102,7 +119,7 @@ priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, 
     try {
         for edit in edits {
             // After a power loss too, the new version must not be there without the changes above it.
-            if edit.path == "package.blood" { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.join(repo.dir, ".toetag")))? }
+            if edit.path.ends_with("package.blood") { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.join(repo.dir, ".toetag")))? }
             write_file(repo, edit.path, edit.new, .None)?
         }
     } catch {
@@ -113,11 +130,11 @@ priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, 
             for i in 1..edits.len() + 1 {
                 let at = edits.len() - i
                 let edit = edits[at]
-                let keep = edit.path == "CHANGELOG.md" && !lost.is_empty()
+                let keep = edit.path.ends_with("CHANGELOG.md") && !lost.is_empty()
                 if keep || !restore(repo, edit, modes[at]) { lost.push(edit.path.clone()) }
             }
             if lost.is_empty() { fail e }
-            let hint = if lost.contains("CHANGELOG.md") { " ($KEPT_TEXTS)" } else { "" }
+            let hint = if lost.any({ path => path.ends_with("CHANGELOG.md") }) { " ($KEPT_TEXTS)" } else { "" }
             fail Error { message: "$e; undoing the changes failed too, so restore these files with git: ${std.text.join(lost, ", ")}$hint" }
         },
     }
@@ -162,10 +179,11 @@ priv fn write_file(repo: Repo, name: str, text: Option<str>, mode: Option<u32>) 
         std.sys.AtomicFile.abort(move file)
         return std.sys.Fs.write(path, std.bytes.of_str(content))?
     }
-    // Waiting for the disk takes most of the time of a release, so only the changelog does it: after
-    // a power loss, it must have the texts of the change files that are gone. A change file that
-    // comes back must be there before the changelog loses its text.
-    std.sys.AtomicFile.commit_with(move file, if name == "CHANGELOG.md" || old.is_none() { .Some(.Stable) } else { .None })?
+    // Waiting for the disk takes most of the time of a release, so only the files do it that must
+    // be there before the next ones change: after a power loss, no text of a change is lost, and no
+    // change gets a second release.
+    let is_last = name.ends_with("README.md") || name.ends_with("package.blood")
+    std.sys.AtomicFile.commit_with(move file, if is_last { .None } else { .Some(.Stable) })?
 }
 
 /// Writes a change file with an unused name, and returns its path in the package.

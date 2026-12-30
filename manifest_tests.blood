@@ -3,7 +3,7 @@ namespace toetag
 const MANIFEST: str = "Package {\n    name: \"demo\" // the \"name\"\n    version: \"0.1.0\"\n    deps: [Dep { name: \"x\", version: \"0.1.0\" }]\n}\n"
 
 priv fn package_error(source: str) -> str {
-    try { "no error: ${parse_package(source)?.name}" } catch { e => e.message }
+    try { "no error: ${parse_packages(Files { packages: [Source { manifest: source.clone() }] })?[0].name}" } catch { e => e.message }
 }
 
 test "only the version of the package itself counts" {
@@ -17,8 +17,8 @@ test "only the version of the package itself counts" {
         "Package { note: \"\"\"\n  version: \"9.9.9\"\nversion: 1\n  \"\"\" name: \"demo\" version: \"0.1.0\" }",
         "Package{name:\"demo\",version:\"0.1.0\",windows:Windows{version:\"9.9.9\"}}",
     ] {
-        let package = parse_package(source)?
-        assert package.name == "demo" && package.version == semver.Version.new(0, 1, 0)
+        let package = parse_package(Source { manifest: source.clone() })?
+        assert package.name == "demo" && package.version == .Some(semver.Version.new(0, 1, 0))
         assert source[package.at..].starts_with("0.1.0\"")
     }
 }
@@ -26,13 +26,14 @@ test "only the version of the package itself counts" {
 test "a package without a usable version says what to do" {
     let missing = "package.blood has no name and version; add name: \"my_package\" and version: \"0.0.0\""
     for source in [
-        "", "Package", "Package {}", "Package { name: \"demo\" }", "Package { version: \"0.1.0\" }", "Package { name: \"demo\", version: 1 }",
+        "", "Package", "Package {}", "Package { version: \"0.1.0\" }", "Package { name: \"demo\", version: 1 }",
         "Package { name: \"demo\", version: r\"0.1.0\" }", "Package { name: \"demo\", version: \"0.1.$$x\" }",
         "Package { name: \"demo\", version: \"0\\u{2e}1.0\" }", "Package { name: \"demo\", version: \"\"\"\n0.1.0\n\"\"\" }",
         "Dep { name: \"demo\", version: \"0.1.0\" }", "Package { name: \"demo\", version:",
     ] {
         assert package_error(source) == missing
     }
+    assert package_error("Package { name: \"demo\" }") == "package.blood has no version; add version: \"0.0.0\""
     for version in ["", "1", "1.0", "v1.0.0", "01.0.0"] {
         assert package_error("Package { name: \"demo\", version: \"$version\" }")
             .starts_with("package.blood has the version \"$version\", which is not valid: ")
@@ -41,9 +42,42 @@ test "a package without a usable version says what to do" {
         assert package_error("Package { name: \"$name\", version: \"0.1.0\" }")
             == "package.blood has the name \"$name\"; use only a-z, A-Z, 0-9, _, - and ."
     }
-    for version in ["1.0.0-rc.1", "1.0.0+5"] {
-        assert package_error("Package { name: \"demo\", version: \"$version\" }")
-            == "package.blood has the version $version; toetag supports only versions such as 1.2.3"
+    assert package_error("Package { name: \"demo\", version: \"1.0.0+5\" }")
+        == "package.blood has the version 1.0.0+5; toetag does not support the part from + on"
+    assert package_error("Package { name: \"demo\", version: \"1.0.0-rc.1\" }") == "no error: demo"
+}
+
+test "the packages that a package uses are known" {
+    let source = "Package {
+        name: \"demo\"
+        test_deps: [Dep { name: \"verify\", source: .Blood }, Dep { name: \"only_tests\" }]
+        deps: [
+            Dep { name: \"a\" } // Dep { name: \"no\" }
+            Dep { name: \"b\", source: .Workspace, caps: [.Fs] },
+            Dep { source: .Path { path: \"../lib/c\" }, name: \"c\" }
+            Dep { name: \"md\", source: .Blood }
+            Dep { name: \"far\", source: .Git { url: \"https://x/y\", tag: \"v1\", path: \"far\" } }
+            Dep { caps: [] }
+        ]
+        grants: [Grant { via: [\"d\"] }]
+    }"
+    assert parse_package(Source { manifest: source })?.deps
+        == [Dep { name: "a", folder: .None }, Dep { name: "b", folder: .None }, Dep { name: "c", folder: .Some("../lib/c") }]
+    for none in ["Package { name: \"demo\" }", "Package { name: \"demo\", deps: [] }", "Package { name: \"demo\", deps: [Dep", "Package { name: \"demo\", deps: 1 }"] {
+        assert parse_package(Source { manifest: none.clone() })?.deps.is_empty()
+    }
+}
+
+test "the members of a workspace are the strings in the list" {
+    for (source, want) in [
+        ("Workspace { members: [\"a\", \"pkg/*\"], toolchain: \"0.0.26\" }", "a pkg/*"),
+        ("// members: [\"x\"]\nWorkspace {\n  toolchain: \"0.0.26\"\n  members: [ // \"y\"\n    \"a\",\n  ]\n  grants: [Grant { via: [\"z\"] }]\n}", "a"),
+        ("Workspace { members: [] }", ""), ("Workspace { members: [\"a\"", "a"),
+    ] {
+        assert std.text.join(parse_members(source)?, " ") == want
+    }
+    for source in ["", "Workspace {}", "Workspace { default: \"a\" }", "Package { members: [\"a\"] }"] {
+        assert (try parse_members(source)).is_err()
     }
 }
 
@@ -72,9 +106,9 @@ test "a new version changes no other byte" {
     verify.property(seed: 3, trials: 3000) { mut t =>
         let (source, at) = draw_manifest(mut t)
         let next = semver.Version.new(t.pick(200), t.pick(200), t.pick(200)).to_str()
-        let package = try { parse_package(source)? } catch { Error { .. } => return false }
+        let package = try { parse_package(Source { manifest: source.clone() })? } catch { Error { .. } => return false }
         let out = splice(source, package.at, 5, next)
-        package.at == at && out == "${source[..at]}$next${source[at + 5..]}" && (try parse_package(out)).ok().is_some()
+        package.at == at && out == "${source[..at]}$next${source[at + 5..]}" && (try parse_package(Source { manifest: out })).ok().is_some()
     }
 }
 
@@ -83,40 +117,16 @@ test "no input makes the scan trap" {
         let (source, _) = draw_manifest(mut t)
         let from = source.floor_char_boundary(t.pick(source.len()))
         let cut = "${source[..from]}${t.utf8(6)}${source[from..]}"
-        find_entry(cut) is .None || find_entry(cut) is .Some(entry) && cut[entry.at..].starts_with(entry.version)
+        try { parse_members(cut)? } catch { Error { .. } => { [] } }
+        let package = try { parse_package(Source { manifest: cut.clone() })? } catch { Error { .. } => return true }
+        package.version is .None || package.version is .Some(version) && cut[package.at..].starts_with(version.to_str())
     }
 }
 
 test "blocks in blocks take linear time" {
     let source = "Package { name: \"demo\", version: \"0.1.0\", ${"Package{".repeat(200_000)}"
-    assert parse_package(source)?.name == "demo"
-    assert find_entry("Package{".repeat(200_000)) is .None
-}
-
-priv fn demo() -> Package { Package { name: "demo", version: semver.Version.new(0, 1, 0), at: 0 } }
-
-priv fn readme(text: str) -> str {
-    try { set_readme_version(text, demo(), semver.Version.new(0, 1, 10))? } catch { e => e.message }
-}
-
-test "the readme changes only in the install lines of the package" {
-    for (old, new) in [
-        ("blood pkg add github:me/demo@v0.1.0\n", "blood pkg add github:me/demo@v0.1.10\n"),
-        ("`github:me/demo@v0.1.0`. See github:a-b/demo@v0.1.0.", "`github:me/demo@v0.1.10`. See github:a-b/demo@v0.1.10."),
-        ("github:me/demo@v0.1.0 or github:me/demo@v0.0.9", "github:me/demo@v0.1.10 or github:me/demo@v0.0.9"),
-        ("github:me_x/demo@v0.1.0", "github:me_x/demo@v0.1.10"),
-        ("github:me/demo@v0.0.9 and é github:me/demo@v0.1.0", "github:me/demo@v0.0.9 and é github:me/demo@v0.1.10"),
-    ] {
-        assert readme(old) == new
-    }
-    for text in [
-        "", "demo v0.1.0", "github:me/other@v0.1.0", "github:me/my-demo@v0.1.0", "github:me/demo.x@v0.1.0", "github:/demo@v0.1.0", "/demo@v0.1.0",
-        "gitlab:me/demo@v0.1.0", "github:me/demo@v<version>", "github:me/demo@v", "github:me/demo@0.1.0", "github:me/x/demo@v0.1.0",
-        "é/demo@v0.1.0",
-    ] {
-        assert readme(text) == text
-    }
-    for version in ["0.1.1", "0.1.0-rc.1", "0.1.0+1", "10.1.0"] {
-        assert readme("# demo\n\ngithub:me/demo@v$version\n") == "README.md installs v$version in line 3, but package.blood has 0.1.0; make them equal"
-    }
+    assert parse_package(Source { manifest: source.clone() })?.name == "demo"
+    assert find_block(tokens_of("Package{".repeat(200_000)), "Package") is .None
+    let deps = "Package { name: \"demo\", deps: [${"Dep{".repeat(200_000)}"
+    assert parse_package(Source { manifest: deps })?.deps.is_empty()
 }

@@ -1,0 +1,46 @@
+/// Finds the folders of the packages in a workspace.
+namespace toetag
+
+/// The folders of the packages in the workspace `root`, sorted.
+///
+/// This follows the rules of `blood`: `pkg/*` is each folder in `pkg` with a `package.blood`, and
+/// `pkg/**` is each one below it. Hidden folders do not count.
+priv fn find_members(root: str, source: str) -> Vec<str> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let found: Vec<str> = []
+    for member in parse_members(source)? {
+        let missing = Error { message: "workspace.blood has the member \"$member\", but there is no such package" }
+        let names = member.split("/")
+        // `pkg/` is `pkg`, and `./pkg` too.
+        if names.len() > 1 && names[names.len() - 1].is_empty() { names.truncate(names.len() - 1) }
+        let last = names[names.len() - 1].clone()
+        let below = last == "*" || last == "**"
+        if below { names[names.len() - 1] = "." }
+
+        let path = ""
+        for name in names {
+            if name == ".." || name.contains("*") || name.is_empty() && names.len() > 1 { fail missing.clone() }
+            if name != "." { path = file_of(path, name) }
+            // A symbolic link could lead out of the repo.
+            let at = stat(std.path.join(root, path))? ?? fail missing.clone()
+            if at.kind != .Dir { fail missing.clone() }
+        }
+        if below { add_folders(root, path, last == "**", mut found)? } else {
+            if !std.sys.Fs.exists(std.path.join(root, file_of(path, "package.blood")))? { fail missing }
+            found.push(path)
+        }
+    }
+    found.sort()
+    found.dedup()
+    if found.is_empty() { fail Error { message: "workspace.blood has no members; add members: [\"my_package\"]" } }
+    found
+}
+
+/// Adds the folders in `dir` that have a `package.blood`, or all of them below it if `deep`.
+priv fn add_folders(root: str, dir: str, deep: bool, mut found: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(std.path.join(root, dir))? {
+        if entry.kind != .Dir || entry.name.starts_with(".") { continue }
+        let path = file_of(dir, entry.name)
+        if std.sys.Fs.exists(std.path.join(root, file_of(path, "package.blood")))? { found.push(path.clone()) }
+        if deep { add_folders(root, path, true, mut found)? }
+    }
+}

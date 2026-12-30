@@ -99,6 +99,8 @@ test "the built program works in a Git repo" {
         verify_tag(new_repo(tmp, program, "tag")?)?
         verify_since(new_repo(tmp, program, "since")?)?
         verify_folders(new_repo(tmp, program, "folders")?)?
+        verify_fixed(new_repo(tmp, program, "fixed")?)?
+        verify_independent(new_repo(tmp, program, "independent")?)?
         verify_hostile(new_repo(tmp, program, "hostile")?)?
         verify_usage(new_repo(tmp, program, "usage")?)?
     }
@@ -112,7 +114,7 @@ priv fn verify_release(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     assert second.starts_with("0 created ") && second != first
     assert toetag(s, ["add", "--empty"])?.starts_with("0 created ")
     assert toetag(s, ["status"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
-    assert toetag(s, ["tag"])? == "1 toetag: some changes in .toetag/ are not released yet; run toetag version and commit, then tag v0.0.2"
+    assert toetag(s, ["tag"])? == "1 toetag: some changes in .toetag/ are not released yet; run toetag version and commit, then toetag tag"
     assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n  changed CHANGELOG.md\n  changed README.md\n  deleted .toetag/")
     assert toetag(s, ["tag"])? == "1 toetag: there are changes that are not committed, such as README.md; commit them first"
     commit(s)?
@@ -130,12 +132,18 @@ priv fn verify_release(s: Sandbox) needs { World } fails { std.sys.IoError, std.
 /// What `toetag tag` refuses.
 priv fn verify_tag(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
     git_out(s, ["config", "status.showUntrackedFiles", "no"])?
+    let no_section = "1 toetag: no changelog has a section for the current version; run toetag add and toetag version first"
+    assert toetag(s, ["tag"])? == no_section
+    put(s, "CHANGELOG.md", "# demo\n\n## 0.0.0\n\n- x\n")?
+    assert toetag(s, ["tag"])? == no_section
+    put(s, "CHANGELOG.md", "# demo\n\n## 0.0.1\n\n- The first release.\n")?
+    git_out(s, ["add", "CHANGELOG.md"])?
+    git_out(s, ["commit", "--quiet", "--message", "x"])?
     put(s, "ä b.txt", "")?
     assert toetag(s, ["tag"])? == "1 toetag: there are changes that are not committed, such as ä b.txt; commit them first"
     assert git_out(s, ["tag"])? == ""
     commit(s)?
     assert toetag(s, ["tag"])?.starts_with("0 created the tag v0.0.1;")
-    let released = git_out(s, ["rev-parse", "--short=7", "HEAD"])?
     put(s, "new.txt", "more")?
     assert toetag(s, ["tag"])? == "0 v0.0.1 already exists on this commit"
     put(s, ".toetag/x.md", "---\ndemo: patch\n---\nx\n")?
@@ -143,7 +151,7 @@ priv fn verify_tag(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.
     std.sys.Fs.remove("${s.dir}/.toetag/x.md")?
     commit(s)?
     assert toetag(s, ["tag"])?
-        == "1 toetag: v0.0.1 already exists on another commit, $released; for a new release, run toetag add and toetag version"
+        == "1 toetag: v0.0.1 already exists on another commit; for a new release, run toetag add and toetag version"
     // A change that needs no release does not stop a tag.
     git_out(s, ["tag", "--delete", "v0.0.1"])?
     assert toetag(s, ["add", "--empty"])?.starts_with("0 ")
@@ -155,7 +163,7 @@ priv fn verify_tag(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.
     let config = "${s.dir}/.git/config"
     let good = std.sys.Fs.read_text(config)?
     std.sys.write_text(config, "[\n")?
-    assert toetag(s, ["tag"])?.starts_with("1 toetag: git rev-parse failed: fatal: bad config line 1 in file ")
+    assert toetag(s, ["tag"])?.starts_with("1 toetag: git show-ref failed: fatal: bad config line 1 in file ")
     std.sys.write_text(config, good)?
     std.sys.Fs.remove_tree("${s.dir}/.git")?
     assert toetag(s, ["tag"])? == "1 toetag: this is not a Git repo; run git init"
@@ -282,8 +290,83 @@ priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     }
     assert !std.sys.Fs.exists("${s.dir}/lib/attacked")?
 
-    put(s, "workspace.blood", "")?
-    assert toetag_in(s, "lib", ["status"])?.ends_with("/workspace.blood makes this a workspace, but toetag supports only one package per repo")
+}
+
+/// Turns the repo into a workspace: `lib/b` uses `lib/a`.
+priv fn make_workspace(s: Sandbox, settings: str) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.Fs.remove("${s.dir}/package.blood")?
+    put(s, "workspace.blood", "Workspace { members: [\"lib/*\"] }\n")?
+    put(s, "lib/a/package.blood", "Package { name: \"a\", version: \"0.0.0\" }\n")?
+    put(s, "lib/b/package.blood", "Package { name: \"b\", version: \"0.0.0\", deps: [Dep { name: \"a\" }] }\n")?
+    put(s, "README.md", "blood pkg add github:me/repo@v0.0.0 --path lib/a\n")?
+    if !settings.is_empty() { put(s, SETTINGS, settings)? }
+    commit(s)?
+}
+
+/// Packages with one version and one tag, and pre-releases.
+priv fn verify_fixed(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+    make_workspace(s, "")?
+    let since: Vec<str> = ["status", "--since", "HEAD"]
+    put(s, "lib/a/a.blood", "")?
+    assert toetag(s, since)?.ends_with("toetag add --empty if they need no release")
+    assert toetag(s, ["add", "-b", "patch", "-m", "Fix a."])? == "1 toetag: --package is missing; add --package with one of a, b"
+    assert toetag(s, ["add", "-p", "a", "--empty"])?.starts_with("2 ")
+    assert toetag_in(s, "lib/a", ["add", "-b", "patch", "-m", "Fix a."])?.starts_with("0 created .toetag/")
+    assert toetag(s, since)?.starts_with("0 a 0.0.0 -> 0.0.1\nb 0.0.0 -> 0.0.1\n  patch  a  ")
+    commit(s)?
+    assert toetag(s, ["version"])?.starts_with("0 a 0.0.0 -> 0.0.1\nb 0.0.0 -> 0.0.1\n  changed lib/a/CHANGELOG.md\n  changed lib/b/CHANGELOG.md\n  changed README.md\n")
+    // A new version of any package is a release.
+    assert toetag(s, since)?.starts_with("0 ")
+    git_out(s, ["checkout", "--quiet", "lib/a/package.blood"])?
+    assert toetag(s, ["tag"])?.starts_with("1 toetag: lib/a/CHANGELOG.md has 0.0.1, but lib/a/package.blood has 0.0.0;")
+    put(s, "lib/a/package.blood", "Package { name: \"a\", version: \"0.0.1\" }\n")?
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("0 created the tag v0.0.1;")
+    assert git_out(s, ["show", "HEAD:README.md"])? == "blood pkg add github:me/repo@v0.0.1 --path lib/a"
+
+    // Then the versions differ, and one tag can't be for both.
+    git_out(s, ["checkout", "--quiet", "HEAD~1", "lib/b/package.blood"])?
+    put(s, "lib/b/CHANGELOG.md", "## 0.0.0\n\nx\n")?
+    commit(s)?
+    assert toetag(s, ["tag"])? == "1 toetag: the packages have different versions; run toetag add and toetag version, so that all get the same one"
+
+    assert toetag(s, ["pre", "enter", "rc"])? == "0 toetag version now makes pre-releases such as 1.2.3-rc.0; commit .toetag/pre.json"
+    assert toetag(s, ["add", "--package", "b", "--package", "a", "-b", "minor", "-m", "Add both."])?.starts_with("0 ")
+    assert toetag(s, ["version"])?.starts_with("0 a 0.0.1 -> 0.1.0-rc.0\nb 0.0.0 -> 0.1.0-rc.0\n")
+    commit(s)?
+    assert toetag(s, ["tag"])? == "0 created the tag v0.1.0-rc.0; to release it, run git push origin v0.1.0-rc.0"
+    assert toetag(s, ["version"])? == "0 a 0.1.0-rc.0, no change waits for a release\nb 0.1.0-rc.0, no change waits for a release"
+    assert toetag(s, ["pre", "exit"])? == "0 toetag version now makes stable releases; commit .toetag/pre.json"
+    assert toetag(s, ["tag"])?.starts_with("1 toetag: some changes in .toetag/ are not released yet;")
+    assert toetag(s, ["version"])?.starts_with("0 a 0.1.0-rc.0 -> 0.1.0\nb 0.1.0-rc.0 -> 0.1.0\n")
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("0 created the tag v0.1.0;")
+    assert toetag(s, ["notes", "v0.1.0"])? == "0 ## a\n\n### Minor Changes\n\n- Add both.\n\n## b\n\n### Minor Changes\n\n- Add both."
+    assert !std.sys.Fs.exists("${s.dir}/$PRE")?
+}
+
+/// Packages with their own versions and tags.
+priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+    make_workspace(s, "{\"fixed\": []}")?
+    put(s, ".toetag/b.md", "---\nb: minor\n---\nAdd b.\n")?
+    commit(s)?
+    assert toetag(s, ["version"])?.starts_with("0 a 0.0.0, no change waits for a release\nb 0.0.0 -> 0.1.0\n")
+    commit(s)?
+    // There is no release of `a` yet.
+    assert toetag(s, ["tag"])? == "0 created the tag b-v0.1.0; to release it, run git push origin b-v0.1.0"
+    put(s, ".toetag/a.md", "---\na: patch\n---\nFix a.\n")?
+    commit(s)?
+    assert toetag(s, ["version"])?.starts_with("0 a 0.0.0 -> 0.0.1\nb 0.1.0 -> 0.1.1\n")
+    commit(s)?
+    assert toetag(s, ["notes", "b-v0.1.1"])? == "0 ### Patch Changes\n\n- Updated dependencies: `a` 0.0.1"
+    // If somebody stopped it, it creates only the missing tag.
+    git_out(s, ["tag", "a-v0.0.1"])?
+    assert toetag(s, ["tag"])? == "0 created the tag b-v0.1.1; to release it, run git push origin b-v0.1.1"
+    assert toetag(s, ["tag"])? == "0 a-v0.0.1, b-v0.1.1 already exist on this commit"
+    git_out(s, ["tag", "--delete", "a-v0.0.1", "b-v0.1.1"])?
+    assert toetag(s, ["tag"])? == "0 created the tags a-v0.0.1, b-v0.1.1; to release them, run git push origin a-v0.0.1 b-v0.1.1"
+    git_out(s, ["commit", "--quiet", "--allow-empty", "--message", "x"])?
+    assert toetag(s, ["tag"])?.starts_with("1 toetag: a-v0.0.1, b-v0.1.1 already exist on another commit;")
 }
 
 /// Files that must not be read, written or deleted.

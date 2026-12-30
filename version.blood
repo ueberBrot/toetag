@@ -1,0 +1,35 @@
+/// The next version of a package.
+namespace toetag
+
+/// Raises `version` as SemVer says, also below 1.0.0: a minor change turns 0.0.1 into 0.1.0.
+///
+/// A pre-release is raised already, so 1.1.0-rc.0 gives 1.1.0, unless the bump needs more. In this
+/// way, some changes one after the other give the same version as all of them at once.
+priv fn raise(version: semver.Version, bump: Bump) -> semver.Version fails { std.Overflow } {
+    let fits = match bump { .Patch => true, .Minor => version.patch == 0, .Major => version.minor == 0 && version.patch == 0 }
+    if version.is_prerelease() && fits { return semver.Version.new(version.major, version.minor, version.patch) }
+    match bump {
+        .Patch => semver.Version.new(version.major, version.minor, version.patch.checked_add(1)?),
+        .Minor => semver.Version.new(version.major, version.minor.checked_add(1)?, 0),
+        .Major => semver.Version.new(version.major.checked_add(1)?, 0, 0),
+    }
+}
+
+/// Like `raise`, but gives a pre-release with the name `tag` if there is one: 1.1.0-rc.0, then
+/// 1.1.0-rc.1. The number goes on if a bigger change comes: 1.0.1-rc.0, then 1.1.0-rc.1.
+priv fn next_version(version: semver.Version, bump: Bump, tag: Option<str>) -> semver.Version fails { Error } {
+    let next = try { raise(version, bump)? } catch {
+        _ => fail Error { message: "the version $version is too big to raise" },
+    }
+    let .Some(name) = tag else { return next }
+    let last = version.pre.as_str().strip_prefix("$name.") ?? ""
+    let number = if (try last.parse_u64()).ok() is .Some(n) { n.saturating_add(1) } else { 0 }
+    semver.Version { pre: parse_tag(name, number)?, ..next }
+}
+
+/// The part `rc.1` of a version.
+priv fn parse_tag(name: str, number: u64) -> semver.Prerelease fails { Error } {
+    try { semver.Prerelease.parse("$name.$number")? } catch {
+        _ => fail Error { message: "\"$name\" can't be the name of a pre-release; use letters, digits and -, such as rc" },
+    }
+}

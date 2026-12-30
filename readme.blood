@@ -1,0 +1,73 @@
+/// Finds and changes the versions in the install lines of a `README.md`.
+namespace toetag
+
+/// A part of an install line: `github:<owner>/<repo>@<tag>`, or with ` --path <folder>` behind it.
+priv struct Install {
+    /// The index of the package.
+    package: u64
+    version: str
+    /// The byte in the file where the version starts.
+    at: u64
+}
+
+/// The install lines of `packages` in `source`. A tag is `v<version>` if `one_tag`, or else
+/// `<package>-v<version>`.
+priv fn find_installs(source: str, packages: Vec<Package>, one_tag: bool) -> Vec<Install> {
+    let found: Vec<Install> = []
+    let from: u64 = 0
+    while (try source.find_from("github:", from)).ok() is .Some(at) {
+        let owner = at + "github:".len()
+        from = owner
+        let slash = source.skip_bytes(owner, { b => is_name_byte(b) && b != '.' })
+        let sign = if slash > owner && source[slash..].starts_with("/") { source.skip_bytes(slash + 1, is_name_byte) } else { continue }
+        if !source[sign..].starts_with("@") { continue }
+        let end = source.skip_bytes(sign + 1, { b => is_name_byte(b) || b == '+' })
+        // A period can end the sentence.
+        let tag: view str = source[sign + 1..source.rskip_bytes(end, { b => b == '.' })]
+        let folder: Option<str> = .None
+        if source[end..].starts_with(" --path ") {
+            let start = end + " --path ".len()
+            folder = .Some(source[start..source.skip_bytes(start, { b => is_name_byte(b) || b == '/' })].clone())
+        }
+        for i in 0..packages.len() {
+            let prefix = if one_tag { "v" } else { "${packages[i].name}-v" }
+            let version = tag.strip_prefix(prefix) ?? continue
+            let is_package = !one_tag || if folder is .Some(name) { name == packages[i].dir } else { source[slash + 1..sign] == packages[i].name }
+            if is_package && (try semver.Version.parse(version)).is_ok() {
+                found.push(Install { package: i, version, at: sign + 1 + prefix.len() })
+            }
+        }
+    }
+    found
+}
+
+priv fn is_name_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' }
+
+/// The text of the file `path` with the next version in the install lines.
+///
+/// Lines with another version than the current one stay. But if all lines of a package have another
+/// version, one was forgotten, and this fails.
+priv fn set_installs(path: str, source: str, packages: Vec<Package>, one_tag: bool) -> str fails { Error } {
+    let installs = find_installs(source, packages, one_tag)
+    // Whether a line of the package has the current version.
+    let known = [false for _ in packages]
+    for install in installs {
+        if packages[install.package].version is .Some(version) && version.to_str() == install.version { known[install.package] = true }
+    }
+    let out = ""
+    let copied: u64 = 0
+    for install in installs {
+        let package = packages[install.package]
+        let current = if package.version is .Some(version) { version.to_str() } else { continue }
+        if install.version == current {
+            out.push(source[copied..install.at])
+            out.push(if package.next is .Some(next) { next.to_str() } else { current })
+            copied = install.at + current.len()
+        } else if !known[install.package] {
+            let line = source[..install.at].count("\n") + 1
+            fail Error { message: "$path installs v${install.version} in line $line, but ${file_of(package.dir, "package.blood")} has $current; make them equal" }
+        }
+    }
+    out.push(source[copied..])
+    out
+}

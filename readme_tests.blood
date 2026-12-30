@@ -1,0 +1,55 @@
+namespace toetag
+
+priv fn parsed(version: str) -> Option<semver.Version> { (try semver.Version.parse(version)).ok() }
+
+priv fn with_versions(dir: str, name: str, version: str, next: str) -> Package {
+    Package { dir: dir.clone(), name: name.clone(), version: parsed(version), at: 0, deps: [], files: Source { manifest: "" }, next: parsed(next) }
+}
+
+priv fn readme(text: str) -> str {
+    try { set_installs("README.md", text, [with_versions("", "demo", "0.1.0", "0.1.10")], true)? } catch { e => e.message }
+}
+
+/// Two packages in the folders `lib/a` and `b`, with one tag for both or not.
+priv fn readme_of_two(text: str, one_tag: bool) -> str {
+    let packages: Vec<Package> = [with_versions("lib/a", "a", "0.1.0", "0.1.1"), with_versions("b", "a-v1", "1.0.0-rc.1", "1.0.0")]
+    if one_tag { packages[1] = with_versions("b", "b", "0.1.0", "0.1.1") }
+    try { set_installs("README.md", text, packages, one_tag)? } catch { e => e.message }
+}
+
+test "a workspace has install lines with a folder or a name" {
+    let one = "blood pkg add github:me/repo@v0.1.0 --path lib/a\n`github:me/repo@v0.1.0 --path b`."
+    assert readme_of_two(one, true) == one.replace("0.1.0", "0.1.1")
+    let named = "github:me/repo@a-v0.1.0 --path lib/a, github:me/repo@a-v1-v1.0.0-rc.1."
+    assert readme_of_two(named, false) == "github:me/repo@a-v0.1.1 --path lib/a, github:me/repo@a-v1-v1.0.0."
+    for other in ["github:me/repo@v0.1.0 --path lib", "github:me/repo@v0.1.0", "github:me/repo@v0.1.0 --path lib/a/x", "github:me/repo@a-v0.1.0"] {
+        assert readme_of_two(other, true) == other
+    }
+    for other in ["github:me/repo@v0.1.0 --path lib/a", "github:me/repo@c-v0.1.0", "github:me/repo@xa-v0.1.0"] {
+        assert readme_of_two(other, false) == other
+    }
+    assert readme_of_two("github:me/repo@v0.1.0 --path b\ngithub:me/repo@v0.0.9 --path lib/a", true)
+        == "README.md installs v0.0.9 in line 2, but lib/a/package.blood has 0.1.0; make them equal"
+}
+
+test "the readme changes only in the install lines of the package" {
+    for (old, new) in [
+        ("blood pkg add github:me/demo@v0.1.0\n", "blood pkg add github:me/demo@v0.1.10\n"),
+        ("`github:me/demo@v0.1.0`. See github:a-b/demo@v0.1.0.", "`github:me/demo@v0.1.10`. See github:a-b/demo@v0.1.10."),
+        ("github:me/demo@v0.1.0 or github:me/demo@v0.0.9", "github:me/demo@v0.1.10 or github:me/demo@v0.0.9"),
+        ("github:me_x/demo@v0.1.0", "github:me_x/demo@v0.1.10"),
+        ("github:me/demo@v0.0.9 and é github:me/demo@v0.1.0", "github:me/demo@v0.0.9 and é github:me/demo@v0.1.10"),
+    ] {
+        assert readme(old) == new
+    }
+    for text in [
+        "", "demo v0.1.0", "github:me/other@v0.1.0", "github:me/my-demo@v0.1.0", "github:me/demo.x@v0.1.0", "github:/demo@v0.1.0", "/demo@v0.1.0",
+        "gitlab:me/demo@v0.1.0", "github:me/demo@v<version>", "github:me/demo@v", "github:me/demo@0.1.0", "github:me/x/demo@v0.1.0",
+        "é/demo@v0.1.0",
+    ] {
+        assert readme(text) == text
+    }
+    for version in ["0.1.1", "0.1.0-rc.1", "0.1.0+1", "10.1.0"] {
+        assert readme("# demo\n\ngithub:me/demo@v$version\n") == "README.md installs v$version in line 3, but package.blood has 0.1.0; make them equal"
+    }
+}

@@ -39,16 +39,16 @@ priv fn git_root(repo: Repo) -> str fails { Error } {
 }
 
 /// Fails if the files differ from where the branch left `since`, but there is no new change file.
-/// Counts files that are not committed yet, too. A branch that changes the version is a release.
+/// Counts files that are not committed yet, too. A branch that changes a version is a release.
 ///
 /// Starting Git takes almost all the time, so this asks for no more than it needs.
-priv fn check_since(repo: Repo, package: Package, since: str)
+priv fn check_since(repo: Repo, packages: Vec<Package>, since: str)
     needs { std.sys.Process }
     fails { Error, std.sys.IoError }
 {
     let root = git_root(repo)?
     let folder = std.path.relative(root, std.path.join(repo.dir, ".toetag"))
-    let manifest = std.path.relative(root, std.path.join(repo.dir, "package.blood"))
+    let manifests = [std.path.relative(root, std.path.join(repo.dir, file_of(package.dir, "package.blood"))) for package in packages]
     let outside = false
     // Each file is two fields: `:<old mode> <new mode> <old blob> <new blob> <status>`, and its path.
     let fields = changed_files(root, since)?.split("\0")
@@ -56,13 +56,12 @@ priv fn check_since(repo: Repo, package: Package, since: str)
         let path = fields[2 * i + 1]
         if fields[2 * i].ends_with(" A") && is_new_change(path, folder) { return }
         if !is_in(path, folder) { outside = true }
-        if path != manifest { continue }
+        let package = (try manifests.index_of(path)).ok() ?? continue
         let old = git(root, ["cat-file", "blob", fields[2 * i].split(" ")[2].clone()])?
-        if old.status == .Code(0) {
-            // The old version can be one that `toetag` does not support.
-            let .Some(before) = find_entry(old.stdout) else { return }
-            if before.version != package.version.to_str() { return }
-        }
+        if old.status != .Code(0) { continue }
+        // The old version can be one that `toetag` does not support.
+        let before = try { parse_package(Source { manifest: old.stdout })?.version } catch { Error { .. } => return }
+        if before != packages[package].version { return }
     }
     for path in git_text(root, ["ls-files", "--others", "--exclude-standard", "-z"])?.split("\0") {
         if is_new_change(path, folder) { return }
@@ -109,26 +108,60 @@ priv fn changed_files(root: str, since: str) -> str needs { std.sys.Process } fa
     git_text(root, diff)?
 }
 
-/// Creates the tag of the current version, and returns what happened.
-priv fn create_tag(repo: Repo, plan: Plan) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
+/// The tags of the current versions that have a section in their changelog.
+priv fn tags_of(plan: Plan) -> Vec<str> fails { Error } {
+    let tags: Vec<str> = []
+    for package in plan.packages {
+        let version = package.version.clone() ?? continue
+        if section_text(package.files.changelog ?? "", version.to_str()).is_none() { continue }
+        tags.push(if plan.one_tag { "v$version" } else { "${package.name}-v$version" })
+    }
+    tags.sort()
+    tags.dedup()
+    if tags.is_empty() { fail Error { message: "no changelog has a section for the current version; run toetag add and toetag version first" } }
+    if plan.one_tag && tags.len() > 1 {
+        fail Error { message: "the packages have different versions; run toetag add and toetag version, so that all get the same one" }
+    }
+    tags
+}
+
+/// Creates the missing tags of the current versions, and returns what happened.
+priv fn create_tags(repo: Repo, plan: Plan) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
     let root = git_root(repo)?
-    let tag = "v${plan.package.version}"
-    // One call for the commits of `HEAD` and of the tag. It prints one line for each that exists.
-    let commits = git_text(root, ["rev-parse", "--revs-only", "HEAD^{commit}", "refs/tags/$tag^{commit}"])?.lines()
-    if commits.is_empty() {
-        fail Error { message: "this Git repo has no commit yet; commit the files first" }
+    if plan.packages.any({ package => package.next.is_some() }) {
+        fail Error { message: "some changes in .toetag/ are not released yet; run toetag version and commit, then toetag tag" }
     }
-    if plan.next is .Some(next) {
-        fail Error { message: "some changes in .toetag/ are not released yet; run toetag version and commit, then tag v$next" }
-    }
-    if commits.len() > 1 {
-        if commits[1] == commits[0] { return "$tag already exists on this commit" }
-        fail Error { message: "$tag already exists on another commit, ${commits[1][..7]}; for a new release, run toetag add and toetag version" }
+    let tags = tags_of(plan)?
+    // Each line is a commit and a name. A tag has a second line with `^{}` for its commit.
+    let args: Vec<str> = ["show-ref", "--head", "--dereference", "--"]
+    for tag in tags { args.push("refs/tags/$tag") }
+    let refs = (read_answer(git(root, args)?, "show-ref")? ?? "").lines()
+    let head = commit_in(refs, "HEAD") ?? fail Error { message: "this Git repo has no commit yet; commit the files first" }
+    let missing = [tag.clone() for tag in tags if commit_in(refs, "refs/tags/$tag").is_none()]
+    if missing.is_empty() {
+        let here = [tag.clone() for tag in tags if commit_in(refs, "refs/tags/$tag") == .Some(head.clone())]
+        if here.is_empty() {
+            fail Error { message: "${listing(tags)} on another commit; for a new release, run toetag add and toetag version" }
+        }
+        return "${listing(here)} on this commit"
     }
     let status = git_text(root, ["status", "--porcelain", "--untracked-files=normal", "-z"])?
     if !status.is_empty() {
         fail Error { message: "there are changes that are not committed, such as ${status.split("\0")[0][3..]}; commit them first" }
     }
-    git_text(root, ["tag", "--annotate", "--message", tag.clone(), tag.clone(), commits[0].clone()])?
-    "created the tag $tag; to release it, run git push origin $tag"
+    for tag in missing { git_text(root, ["tag", "--annotate", "--message", tag.clone(), tag.clone(), head.clone()])? }
+    let (what, them) = if missing.len() == 1 { ("tag", "it") } else { ("tags", "them") }
+    "created the $what ${std.text.join(missing, ", ")}; to release $them, run git push origin ${std.text.join(missing, " ")}"
+}
+
+priv fn listing(tags: Vec<str>) -> str { "${std.text.join(tags, ", ")} already ${if tags.len() == 1 { "exists" } else { "exist" }}" }
+
+/// The commit of `name` in the output of `git show-ref`.
+priv fn commit_in(refs: Vec<str>, name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for line in refs {
+        let parts = line.split_once(" ") ?? continue
+        if parts.after == name || parts.after == "$name^{}" { found = .Some(parts.before) }
+    }
+    found
 }
