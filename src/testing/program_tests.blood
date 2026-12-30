@@ -110,6 +110,7 @@ test "the built program works in a Git repo" {
         verify_release(new_repo(tmp, program, "release")?)?
         verify_tag(new_repo(tmp, program, "tag")?)?
         verify_since(new_repo(tmp, program, "since")?)?
+        verify_src(new_repo(tmp, program, "src")?)?
         verify_folders(new_repo(tmp, program, "folders")?)?
         verify_lock(new_repo(tmp, program, "lock")?)?
         verify_fixed(new_repo(tmp, program, "fixed")?)?
@@ -275,6 +276,29 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     commit(s)?
     assert toetag(s, since)?
         .ends_with("toetag: git finds no common commit with main; fetch the full history (in GitHub Actions, set fetch-depth: 0)")
+}
+
+/// A package with its code in `src/`.
+priv fn verify_src(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
+    let manifest = "Package {\n    name: \"demo\"\n    version: \"0.0.1\"\n    src: \"src\"\n    entry: \"demo.main\"\n}\n"
+    put(s, "package.blood", manifest)?
+    put(s, "src/main.blood", "")?
+    put(s, "src/cli/args.blood", "")?
+    commit(s)?
+    let since: Vec<str> = ["status", "--since", "main"]
+    git_out(s, ["checkout", "--quiet", "-b", "work"])?
+    assert toetag_in(s, "src/cli", since)? == "0 demo 0.0.1, no change waits for a release"
+    put(s, "src/cli/args.blood", "x")?
+    assert toetag_in(s, "src/cli", since)? == "1 $NO_CHANGE"
+    commit(s)?
+    assert toetag_in(s, "src/cli", since)? == "1 $NO_CHANGE"
+    assert toetag_in(s, "src/cli", ["add", "-b", "patch", "-m", "x"])?.starts_with("0 created .toetag/")
+    assert toetag_in(s, "src/cli", since)?.starts_with("0 demo 0.0.1 -> 0.0.2")
+    assert toetag_in(s, "src/cli", ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    assert std.sys.Fs.read_text("${s.dir}/package.blood")? == manifest.replace("0.0.1", "0.0.2")
+    commit(s)?
+    assert toetag_in(s, "src/cli", since)? == "0 demo 0.0.2, no change waits for a release"
+    assert toetag_in(s, "src/cli", ["tag"])?.starts_with("0 created the tag v0.0.2\n")
 }
 
 /// A package that is not in the root folder of the Git repo.

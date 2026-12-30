@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Tests action.sh with the real `gh`, against a small GitHub on this machine.
-# Usage: .github/tests/action.sh <toetag program>
+# Usage: tests/action.sh <toetag program>
 set -euo pipefail
 
 real=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
 temp=$(cd "$(mktemp -d)" && pwd -P)
 server=
 trap '[ -z "$server" ] || kill "$server"; rm -rf "$temp"' EXIT
@@ -33,7 +33,7 @@ start() {
 	git init --quiet --bare "$temp/repo"
 	git clone --quiet "$temp/repo" "$temp/work" 2>/dev/null
 	(cd "$temp/work" && "$1" && push 'The first commit')
-	python3 "$root/.github/tests/github.py" "$temp/repo" "$temp/state" >"$temp/port" &
+	python3 "$root/tests/github.py" "$temp/repo" "$temp/state" >"$temp/port" &
 	server=$!
 	until [ -s "$temp/port" ]; do sleep 0.05; done
 	HTTP_PROXY=http://127.0.0.1:$(cat "$temp/port")
@@ -308,6 +308,21 @@ run push
 check 'the next run creates only the missing one' "$code $out $(state '.releases | map(.tag_name) | join(",")')" '0 next=release tags=b-v0.2.0  a-v0.1.1,b-v0.2.0'
 has 'an error after the release is only a warning' "$log" '::warning::The action could not look'
 has 'with its own text' "$(state '.releases[1].body')" 'Add b.'
+
+echo '# This repo'
+own_package() {
+	mkdir -p .github src/cli
+	cp "$root/package.blood" "$root/README.md" .
+	cp "$root/.github/set-version.sh" .github/
+	cp "$root/src/cli/args.blood" src/cli/
+}
+start own_package
+work change a toetag minor 'Add a.'
+run push INPUT_VERSION_SCRIPT=.github/set-version.sh
+own=$(state '.pulls[0].title' | sed 's/^Release v//')
+check 'the version script changes the program too' "$code $(repo diff --name-status main toetag/release-main | tr '\t\n' '  ')" \
+	'0 D .toetag/a.md A CHANGELOG.md M package.blood M src/cli/args.blood '
+has 'to the same version' "$(repo show toetag/release-main:src/cli/args.blood)" "version: \"toetag $own\""
 
 echo '# The program'
 version=$(sed -n 's/^    version: "\(.*\)"$/\1/p' "$root/package.blood")

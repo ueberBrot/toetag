@@ -78,7 +78,7 @@ jobs:
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: blood test
       - run: blood build --release -o "$PWD/toetag"
-      - run: .github/tests/install.sh toetag
+      - run: tests/install.sh toetag
       - name: Pack it, and note its checksum for the release
         id: pack
         env:
