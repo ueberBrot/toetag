@@ -25,7 +25,7 @@ After a change, describe it:
 toetag add
 ```
 
-`toetag` asks how far the version goes up and what changed. It writes a file in `.toetag/`. Commit this file with your change. In a script, use options:
+`toetag` asks how far the version goes up, shows the next version for each answer, and asks what changed. It writes a file in `.toetag/`. Commit this file with your change. In a script, use options:
 
 ```sh
 toetag add --bump patch --message "Fix the crash on empty input."

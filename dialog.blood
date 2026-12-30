@@ -38,10 +38,11 @@ priv fn complete(repo: Repo, start: str, given: AddArgs, look: Look) -> AddArgs
         args.packages = [Pick { name: name.clone(), bump: given.bump } for name in chosen]
         check_picks(packages, args.packages)?
     }
-    ask_bumps(mut screen, mut args.packages)?
+    let files = (try read_files(repo)).ok()
+    ask_bumps(mut screen, mut args.packages, files)?
     if args.message.is_none() { args.message = .Some(ask_text(mut screen)?) }
 
-    let lines = ["  ${look.paint(STRONG, pick.name)}  ${if pick.bump is .Some(bump) { look.paint(style_of(bump), "$bump") } else { "" }}" for pick in args.packages]
+    let lines = summary(files, args.packages, look)
     lines.push("")
     for line in clean(args.message ?? "").lines() { lines.push("  ${visible(line)}") }
     std.sys.Stdio.write_err_bytes("${std.text.join(lines, "\r\n")}\r\n")?
@@ -57,12 +58,51 @@ priv fn note_of(package: Package, is_changed: bool) -> str {
     "$version${if is_changed { ", changed" } else { "" }}${if package.ignored { ", ignored" } else { "" }}"
 }
 
+/// The packages with the versions of the next release, if a change for `picks` waits too. If a file
+/// is wrong, nothing is known. That is no reason to refuse the change.
+priv fn with_change(files: Option<Files>, picks: Vec<Pick>) -> Vec<Package> {
+    let all = files.clone() ?? return []
+    all.changes.push(("this change.md", render_change([(pick.name.clone(), pick.bump ?? continue) for pick in picks], "x")))
+    try { plan(all)?.packages } catch { Error { .. } => [] }
+}
+
+/// Such as `0.0.1 -> 0.0.2`, or nothing if no release is known for the package.
+priv fn step_of(packages: Vec<Package>, name: str) -> str {
+    let i = index_of(packages, name) ?? return ""
+    if packages[i].version is .Some(version) && packages[i].next is .Some(next) { "$version -> $next" } else { "" }
+}
+
+/// The packages of the change with their next versions, and which other ones it raises.
+priv fn summary(files: Option<Files>, picks: Vec<Pick>, look: Look) -> Vec<str> {
+    let before = with_change(files, [])
+    let after = with_change(files, picks)
+    let rows: Vec<Vec<(str, str)>> = []
+    for pick in picks {
+        let bump = pick.bump ?? .Patch
+        rows.push([(STRONG, pick.name.clone()), (style_of(bump), "$bump"), ("", step_of(after, pick.name))])
+    }
+    let lines = columns(rows, look)
+    let others = [package.name.clone() for package in after if !picks.any({ pick => pick.name == package.name }) && step_of(after, package.name) != step_of(before, package.name)]
+    if !others.is_empty() {
+        lines.push(look.paint(QUIET, "  also raises ${if others.len() > 3 { "${others.len()} other packages" } else { std.text.join(others, ", ") }}"))
+    }
+    lines
+}
+
 /// Asks for the bumps of all `picks` that have none.
-priv fn ask_bumps(mut screen: Screen, mut picks: Vec<Pick>) needs { Terminal } fails { Error, std.sys.IoError } {
+priv fn ask_bumps(mut screen: Screen, mut picks: Vec<Pick>, files: Option<Files>) needs { Terminal } fails { Error, std.sys.IoError } {
     if picks.len() == 1 && picks[0].bump.is_none() {
-        let items = [Item { name: "$bump", note: note.clone(), style: style_of(bump) } for (bump, note) in [
-            (Bump.Patch, "a fix"), (.Minor, "something new"), (.Major, "users must change their code"),
-        ]]
+        let items: Vec<Item> = []
+        for bump in [Bump.Patch, .Minor, .Major] {
+            let packages = with_change(files, [Pick { name: picks[0].name.clone(), bump: .Some(bump) }])
+            let step = step_of(packages, picks[0].name)
+            let note = match bump {
+                .Patch => "a fix",
+                .Minor => "something new",
+                .Major => if step.starts_with("0.") && step.ends_with(" -> 1.0.0") { "the first stable version" } else { "users must change their code" },
+            }
+            items.push(Item { name: "$bump", note: if step.is_empty() { note } else { "$step, $note" }, style: style_of(bump) })
+        }
         let chosen = choose(mut screen, Menu { question: "How far does the version of ${picks[0].name} go up?", items, has_many: false })?
         picks[0].bump = (try Bump.parse(chosen[0])).ok()
         return
