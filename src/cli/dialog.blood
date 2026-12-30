@@ -29,7 +29,7 @@ priv fn complete(repo: Repo, start: str, given: AddArgs, look: Look) -> AddArgs
     // After an error, the next text starts on its own line.
     defer { if screen.lines > 0 { let _ = try std.sys.Stdio.write_err_bytes("\r\n") } }
     if args.packages.is_empty() {
-        let all = releasable(packages)
+        let all = with_version(packages)
         // Without Git, no package comes first.
         let changed = (try find_changed(repo, packages)).ok() ?? [false for _ in packages]
         let order = [i for i in all if changed[i]]

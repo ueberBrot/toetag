@@ -1,18 +1,16 @@
 /// Replaces the program with the latest release.
 namespace toetag
 
-const INSTALLER: str = "https://github.com/ueberBrot/toetag/releases/latest/download/install.sh"
+const INSTALLER: str = "https://github.com/$ACTION/releases/latest/download/install.sh"
 
-/// Runs the installer of the latest release for the program at `path`, unless
-/// another program has to do it.
+/// Runs the installer of the latest release for the program at `path`.
 priv fn upgrade(path: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let program = std.sys.Fs.resolve(path)?
-    if program.contains("/Cellar/toetag/") { fail Error { message: "Homebrew installed this toetag; run brew upgrade toetag" } }
     // The installer replaces what has this name.
     if !program.ends_with("/toetag") {
         fail Error { message: "the program at $program does not have the name toetag, so an upgrade would not replace it; rename it, or install toetag again" }
     }
-    let got = run_tool(["curl", "--proto", "=https", "--proto-redir", "=https", "-fsSL", "--retry", "3", INSTALLER], .Capture)?
+    let got = run_tool(["curl", "--proto", "=https", "--tlsv1.2", "-fsSL", "--retry", "3", INSTALLER], .Capture)?
     if got.status != .Code(0) { fail Error { message: "the installer could not be downloaded: ${got.stderr.trim()}; try again later" } }
     let folder = std.path.parent(program) ?? "/"
     // The installer says itself what it did, or what went wrong.

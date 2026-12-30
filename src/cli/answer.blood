@@ -8,7 +8,6 @@ priv enum Answer {
     Status { state: StatusState, has_files: bool }
     Release(ReleaseState)
     Tags(TagsState)
-    /// Only the names of the tags.
     TagNames(TagsState)
     /// `has_names` says if the text has a heading for each package.
     Notes { state: NotesState, has_names: bool }
@@ -31,7 +30,7 @@ priv struct ReleaseState { dry_run: bool, packages: Vec<PackageState>, files: Ve
 @derive(std.Json)
 priv struct FileState { path: str, action: Action }
 
-@derive(Copy, Eq, std.Json)
+@derive(Copy, std.Json)
 @std.Json(rename_all: "lowercase")
 priv enum Action { Created, Changed, Deleted }
 
@@ -104,19 +103,19 @@ priv fn text_of(answer: Answer, look: Look) -> str {
     let done = look.mark(GOOD, "✓")
     match answer {
         .Added(state) => "${done}created ${look.paint(STRONG, state.file)}",
-        .Status { state, has_files } => overview(state.packages, "Next versions", "Waiting changes", change_lines(state, has_files, look), look),
+        .Status { state, has_files } => overview(state.packages, "Next versions", "Waiting changes", move change_lines(state, has_files, look), look),
         .Release(state) => {
             let lines: Vec<str> = []
             for file in state.files {
                 let words = match file.action { .Created => ("created", "would create"), .Changed => ("changed", "would change"), .Deleted => ("deleted", "would delete") }
                 lines.push("  ${look.paint(QUIET, if state.dry_run { words.1 } else { words.0 })} ${visible(file.path)}")
             }
-            overview(state.packages, if state.dry_run { "Next versions" } else { "New versions" }, "Files", lines, look)
+            overview(state.packages, if state.dry_run { "Next versions" } else { "New versions" }, "Files", move lines, look)
         },
         .Tags(state) => {
-            let news = [tag.name.clone() for tag in state.tags if tag.state != .Exists]
             let what = if state.dry_run { "would create" } else { "${done}created" }
-            if !news.is_empty() { return std.text.join(["$what the tag ${look.paint(STRONG, name)}" for name in news], "\n") }
+            let news = ["$what the tag ${look.paint(STRONG, tag.name)}" for tag in state.tags if tag.state != .Exists]
+            if !news.is_empty() { return std.text.join(news, "\n") }
             std.text.join(["$done${tag.name} already exists" for tag in state.tags], "\n")
         },
         .TagNames(state) => std.text.join([tag.name.clone() for tag in state.tags], "\n"),
@@ -141,12 +140,14 @@ priv fn text_of(answer: Answer, look: Look) -> str {
 /// What to do next, for people.
 priv fn hint_of(answer: Answer) -> Option<str> {
     match answer {
-        .Release(state) => if state.note.is_some() || state.dry_run || state.files.is_empty() { state.note.clone() } else { .Some("commit these files, then run toetag tag") },
+        .Release(state) => if state.note.is_some() || state.dry_run || state.files.is_empty() { state.note } else {
+            .Some(if state.packages.any({ package => package.next.is_some() }) { "commit these files, then run toetag tag" } else { "commit these files" })
+        },
         .Tags(state) => {
             if state.tags.any({ tag => tag.state == .Created }) { .Some("to release, run git push --follow-tags") } else { .None }
         },
-        .Pre(_) => .Some("commit $PRE"),
-        _ => .None,
+        .Pre(state) => .Some(if state.pre.is_some() { "commit $PRE" } else { "commit $PRE, if it changed" }),
+        .Added | .Status | .TagNames | .Notes | .Init => .None,
     }
 }
 
@@ -163,10 +164,10 @@ priv fn why_not(package: PackageState) -> str {
 }
 
 /// The versions, then `lines` below `heading`. A single package needs no headings.
-priv fn overview(packages: Vec<PackageState>, versions: str, heading: str, lines: Vec<str>, look: Look) -> str {
+priv fn overview(packages: Vec<PackageState>, versions: str, heading: str, move lines: Vec<str>, look: Look) -> str {
     if packages.len() == 1 {
         let all: Vec<str> = [package_line(packages[0], look)]
-        all.append_cloned(lines)
+        all.append_move(move lines)
         return std.text.join(all, "\n")
     }
     let width: u64 = 0
@@ -180,7 +181,7 @@ priv fn overview(packages: Vec<PackageState>, versions: str, heading: str, lines
         } else { others.push([("", package.name.clone()), ("", version), (QUIET, why_not(package))]) }
     }
     let parts: Vec<str> = []
-    for (name, rows) in [(versions.clone(), columns(news, look)), (heading.clone(), lines.clone()), ("Without a release", columns(others, look))] {
+    for (name, rows) in [(versions.clone(), columns(news, look)), (heading.clone(), move lines), ("Without a release", columns(others, look))] {
         if !rows.is_empty() { parts.push("${look.paint(STRONG, name)}\n${std.text.join(rows, "\n")}") }
     }
     std.text.join(parts, "\n\n")
@@ -228,12 +229,8 @@ priv fn columns(rows: Vec<Vec<(str, str)>>, look: Look) -> Vec<str> {
             let (style, text) = row[i]
             // A column that is empty in all rows takes no place.
             if widths[i] == 0 { continue }
-            if !text.is_empty() {
-                line.push("${" ".repeat(gap)}${look.paint(style, text)}")
-                gap = 0
-            }
-            gap += widths[i] - text.str_width()
-            gap += 2
+            line.push("${" ".repeat(gap)}${look.paint(style, text)}")
+            gap = widths[i] - text.str_width() + 2
         }
         lines.push(line)
     }

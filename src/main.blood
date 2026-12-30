@@ -5,8 +5,8 @@ pub fn main() -> u8 needs { System, std.sys.Stdio, std.sys.Tty } {
     let words = std.os.args()
     let args = cli.parse<Args>(words) catch {
         usage => {
-            if usage.code == 0 || !words.contains("--json") { return cli.report(usage) }
-            let line = usage.message.lines()[0].clone()
+            if usage.code == 0 || cli.prescan(cli.describe<Args>("toetag"), words.view_of()).is_empty() { return cli.report(usage) }
+            let line = usage.message.lines()[0]
             say(json_of_error("${line.strip_prefix("error: ") ?? line}; see toetag --help")) catch { std.sys.IoError { .. } => return 1 }
             return usage.code
         }
