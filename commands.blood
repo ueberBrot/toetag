@@ -36,6 +36,8 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
             .Release(ReleaseState { dry_run: args.dry_run, packages: package_states(plan), files, note: if plan.note.is_empty() { .None } else { .Some(plan.note) } })
         },
         .Tag(args) => {
+            // The command line refuses this itself, but not `toetag mcp`.
+            if args.list && args.dry_run { fail Error { message: "list and dry_run do not go together; use one of them" } }
             let plan = plan(read_files(repo)?)?
             if args.list { .TagNames(list_tags(repo, plan)?) } else { .Tags(create_tags(repo, plan, args.dry_run)?) }
         },

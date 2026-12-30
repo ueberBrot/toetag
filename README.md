@@ -110,8 +110,10 @@ on:
 
 permissions: {}
 
+# Without `queue`, GitHub cancels a waiting run when a newer one comes.
 concurrency:
   group: release-${{ github.ref }}
+  queue: max
 
 jobs:
   check:
@@ -142,6 +144,8 @@ jobs:
       - uses: ueberBrot/toetag@<commit> # v<version>
 ```
 
+The first run creates a release for the current version. If this version already has a tag but no GitHub release, create the release first: `gh release create <tag> --verify-tag`.
+
 In the settings of the repo, under Actions > General, select "Allow GitHub Actions to create and approve pull requests".
 
 GitHub does not start other workflows by itself for what this action does:
@@ -149,7 +153,7 @@ GitHub does not start other workflows by itself for what this action does:
 - In the release pull request, select "Approve workflows to run" to start your checks.
 - The new tag and the new release start no workflow. To add files to the release, build them in this workflow and use the input `files`.
 
-Merge the release pull request only after the action added the newest changes of `main`. If a run stops or GitHub cancels it, run it again. It creates only what is missing. [action.yml](action.yml) describes all inputs and outputs.
+Merge the release pull request only after the action added the newest changes of `main`. If a run stops, run it again. It creates only what is missing. [action.yml](action.yml) describes all inputs and outputs.
 
 ## Pre-releases
 
@@ -202,7 +206,7 @@ With `fixed` or `linked`, all other packages have their own versions, and the ta
 - Each version in `CHANGELOG.md` needs a heading such as `## 0.0.1`.
 - Versions with build metadata, such as `1.0.0+build.5`, are an error.
 - With own versions, a project can install two packages that share a third one only from the same commit. Use one tag for both, such as `github:<owner>/<repo>@cli-v0.3.0`.
-- Windows and Macs with an Intel processor are not supported. On x86_64, Linux needs a processor with AVX2.
+- Windows and Macs with an Intel processor are not supported. On Linux, the processor needs AVX2 (x86_64) or ARMv8.2 (arm64, such as a Raspberry Pi 5).
 
 ## License
 

@@ -46,6 +46,8 @@ test "add asks for the packages, their bumps and the text" {
         ("$DOWN \r$UP\rAll new.\r\r", "---\n\"b\": major\n---\n\nAll new.\n"),
         // All of them: `core` is major, `a` is minor, and `b` gets the rest.
         (" $DOWN $DOWN \rcore \r \rBoth\x7f\x7f more\r\r", "---\n\"a\": minor\n\"b\": patch\n\"core\": major\n---\n\nBo more\n"),
+        // Enter after a search does not mean "none of them".
+        (" $DOWN \ra\r \r\rx\r\r", "---\n\"a\": major\n\"b\": patch\n---\n\nx\n"),
         // The filter stays until backspace, and space selects and takes back.
         ("x\x7fb  \r \r\rx\r\r", "---\n\"b\": patch\n---\n\nx\n"),
         // Without a package or a text, it goes on asking.
@@ -121,7 +123,7 @@ test "the lines of a question fit into the terminal" {
     let names = ["core", "a-very-long-name-of-a-package-that-does-not-fit", "日本語", "é", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"]
     verify.property(seed: 22, trials: 3000) { mut t =>
         let size = Size { cols: t.pick(70) + 1, rows: t.pick(30) + 1 }
-        let menu = Menu { question: "Which packages change?", items: [Item { name: name.clone(), note: "0.0.1, changed" } for name in names], has_many: t.pick(2) == 0, needs_one: true }
+        let menu = Menu { question: "Which packages change?", items: [Item { name: name.clone(), note: "0.0.1, changed", style: BLUE } for name in names], has_many: t.pick(2) == 0, needs_one: true }
         let keys: Vec<Key> = [.Up, .Down, .Text(" "), .Text("e"), .Back, .Enter, .Text("\u{1b}日")]
         for _ in 0..t.pick(20) { let _ = press(mut menu, keys[t.pick(7)]) }
         let lines = menu_lines(menu, Look {}, size)
@@ -141,7 +143,7 @@ test "the list shows the search, the marks and the page" {
     let _ = press(mut menu, .Down)
     let help = "  type to search, space selects, enter goes on, ctrl-c stops"
     assert menu_lines(menu, Look {}, Size { cols: 80, rows: 24 }) == ["? Which?", "  [x] a  0.0.1, changed", "> [ ] ab", "  [ ] b", help.clone()]
-    assert menu_lines(menu, Look {}, Size { cols: 80, rows: 5 }) == ["? Which?", "> [ ] ab", "$help (2 of 3)"]
+    assert menu_lines(menu, Look {}, Size { cols: 80, rows: 5 }) == ["? Which?", "> [ ] ab", "  (2 of 3) ${help[2..]}"]
     assert menu_lines(menu, Look { has_color: true }, Size { cols: 80, rows: 5 })[1] == "\u{1b}[36m> [ ] ab\u{1b}[0m"
     let _ = press(mut menu, .Text("AB"))
     assert menu_lines(menu, Look {}, Size { cols: 80, rows: 24 }) == ["? Which? AB", "> [ ] ab", help.clone()]

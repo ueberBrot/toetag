@@ -127,11 +127,16 @@ echo one >"$temp/dist/one.tar.gz"
 echo two >"$temp/dist/two.tar.gz"
 run push INPUT_FILES="$temp/dist/##[none]-*"
 check 'a file that is missing stops the release' "$code $(state '.releases | length')" '1 0'
+echo x >"$temp/dist/a#b"
+run push INPUT_FILES="$temp/dist/a#b"
+has 'a file with a # is refused' "$code $log" 'has a # in its name'
+rm "$temp/dist/a#b"
+run push INPUT_FILES="$temp/dist/##[none]-*"
 has 'and its name is no command in the log' "$log" 'dist/## [none]-*'
 echo 'POST /repos/me/demo/upload' >"$temp/state.fail"
 run push INPUT_FILES="$temp/dist/*.gz"
 check 'an upload that fails leaves nothing' "$code $(state '.releases | length') $(repo tag)" '1 0 '
-set_state '.releases = [{id: 50, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "github-actions[bot]"}}, {id: 51, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "me"}}]'
+set_state '.releases = [{id: 50, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "github-actions[bot]"}, target_commitish: ("a" * 40)}, {id: 51, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "github-actions[bot]"}, target_commitish: "main"}]'
 run push INPUT_FILES="$temp/dist/one.tar.gz"$'\n\n'"$temp/dist/*.gz"
 check 'the next run creates the release' "$code $out" '0 next=release tags=v0.1.0 '
 check 'with all files, and without the old draft' "$(state '.releases | map("\(.id) \(.tag_name) \(.name) \(.draft) \(.prerelease) \([.assets[].name] | sort | join("+"))") | join(",")')" \
@@ -165,6 +170,14 @@ has 'and says so' "$log" 'the tag v0.1.1-rc.1 is on another commit and has no Gi
 repo tag --force v0.1.1-rc.1 main >/dev/null
 run push
 check 'a tag without a release gets one' "$code $(state '.releases[-1].tag_name')" '0 v0.1.1-rc.1'
+repo tag --delete v0.1.1-rc.1 >/dev/null
+old=$(repo rev-parse main)
+set_state '.releases |= map(select(.tag_name != "v0.1.1-rc.1"))'
+work sh -c 'mkdir -p .github/workflows && echo x >.github/workflows/x.yml'
+at=$old run push
+has 'GitHub refuses a release for older workflows' "$code $log" 'the run for the newest commit can create it'
+run push
+check 'the newest commit gets it' "$code $out $(state '.releases[-1].tag_name')" '0 next=release tags=v0.1.1-rc.1  v0.1.1-rc.1'
 echo 'GET /repos/me/demo/releases/tags' >"$temp/state.fail"
 run push
 check 'an error of GitHub is no missing release' "$code $(state '.releases | length')" '1 4'
@@ -173,6 +186,10 @@ for wrong in GITHUB_EVENT_NAME=pull_request_target:'does not support the event p
 	check "refuses ${wrong%%:*}" "$code" 1
 	has 'and says why' "$log" "${wrong#*:}"
 done
+run push GITHUB_SERVER_URL=https://github.example
+has 'the token goes only to github.com' "$code $log" 'works only on github.com'
+run merge_group
+check 'a merge queue passes' "$code" 0
 work change e demo patch 'Fix e.'
 set_state '.forbid_pulls = true | .pulls = []'
 run push

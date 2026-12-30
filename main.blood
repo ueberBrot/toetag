@@ -49,7 +49,7 @@ priv fn run(args: Args, start: str) needs { System, std.sys.Stdio, std.sys.Tty }
     if command is .Mcp { return serve(start)? }
     if command is .Upgrade { return upgrade(std.sys.Process.self_path()?)? }
     // With --json, a script reads the answer.
-    if command is .Add(given) && !args.json && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) {
+    if command is .Add(given) && !args.json && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) && std.sys.Env.var("TERM") != .Some("dumb") {
         command = .Add(complete(find_repo(start)?, start, given, look_for(2, args.color))?)
     }
     let answer = answer(command, start)?

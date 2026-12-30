@@ -5,7 +5,7 @@ branding:
   color: red
 inputs:
   token:
-    description: The token for the pull request, the tags and the releases.
+    description: The token for the pull request, the tags and the releases. For a push, it needs the permissions `contents` and `pull-requests`, both with `write`.
     default: ${{ github.token }}
   release:
     description: With false, the action creates no release. The output `next` says if one is due, so that other jobs can build its files first.

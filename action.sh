@@ -135,14 +135,8 @@ has_release() {
 }
 
 create_release() {
-	local tag=$1 options=() draft at highest
-	at=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)
-	if [ -n "$at" ]; then
-		[ "$at" = "$head" ] || die "the tag $tag is on another commit and has no GitHub release; create it with: gh release create $tag --verify-tag"
-		options+=(--verify-tag)
-	else
-		options+=(--target "$head")
-	fi
+	local tag=$1 options=(--target "$head") draft highest
+	if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then options+=(--verify-tag); fi
 	# GitHub shows the release that came last as the latest one, also if it has a lower version.
 	highest=$({ git tag --list "${tag%v*}v*" | grep -xE "${tag%v*}v[0-9.]+" || true; echo "$tag"; } | sort -V | tail -n 1)
 	if [[ $tag =~ v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
@@ -150,14 +144,14 @@ create_release() {
 	elif [ "$highest" != "$tag" ]; then
 		options+=(--latest=false)
 	fi
-	# An interrupted run can leave a draft.
-	for draft in $(github api --paginate "$repo/releases" --jq ".[] | select(.draft and .tag_name == \"$tag\" and .author.login == \"github-actions[bot]\") | .id"); do
+	# An interrupted run can leave a draft. Those of other tools name a branch, not a commit.
+	for draft in $(github api --paginate "$repo/releases" --jq ".[] | select(.draft and .tag_name == \"$tag\" and .author.login == \"github-actions[bot]\" and (.target_commitish | test(\"^[0-9a-f]{40}$\"))) | .id"); do
 		github api -X DELETE "$repo/releases/$draft" --silent
 	done
 	write_notes "$tag" 120000 "$temp/notes.md"
 	# With files, `gh` makes a draft, uploads them, and then makes the release public.
 	github release create "$tag" --title "$tag" --notes-file "$temp/notes.md" "${options[@]}" ${files[@]+"${files[@]}"} ||
-		die "GitHub did not create the release $tag; run this workflow again. If the files in .github/workflows changed on the default branch since then, GitHub refuses it for this token, so create it yourself: gh release create $tag --target $head"
+		die "GitHub did not create the release $tag. If files in .github/workflows changed on the default branch since this commit, GitHub refuses it here, but the run for the newest commit can create it. If not, run this one again"
 	say "created the release $tag"
 }
 
@@ -170,7 +164,11 @@ find_files() {
 		compgen -G "$line" >>"$temp/files" || die "there is no file $line for the release"
 	done <<<"$1"
 	# Two patterns can find the same file.
-	while IFS= read -r path; do files+=("$path"); done < <(sort -u "$temp/files")
+	while IFS= read -r path; do
+		# For `gh`, a label comes behind it.
+		[[ $path != *'#'* ]] || die "the file $path for the release has a # in its name; rename it"
+		files+=("$path")
+	done < <(sort -u "$temp/files")
 }
 
 check_pull_request() {
@@ -187,14 +185,14 @@ release() {
 	# Without the files of Git LFS, because Git has no password here.
 	GIT_LFS_SKIP_SMUDGE=1 git worktree add --quiet --detach "$next" HEAD
 
-	local before after tag
+	local before after tag at
 	before=$(cd "$next" && "$program" tag --list 2>/dev/null) || before=
 	(cd "$next" && "$program" version)
 	after=$(cd "$next" && "$program" tag --list)
 	if [ "$before" != "$after" ]; then
 		for tag in $before; do
 			git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null ||
-				printf '::warning::%s has no tag. If its run stopped or was canceled, run it again. If you merged its pull request before this action added the newest changes, the next release replaces it.\n' "$tag"
+				printf '::warning::%s has no tag. If its run stopped or was canceled, run it again. If you merged its pull request before this action added the newest changes, the next release creates it or replaces it.\n' "$tag"
 		done
 		if ! is_newest; then
 			say "there is a newer commit on $GITHUB_REF_NAME, and its run updates the pull request"
@@ -210,7 +208,12 @@ release() {
 	fi
 
 	tags=
-	for tag in $after; do has_release "$tag" || tags="$tags $tag"; done
+	for tag in $after; do
+		has_release "$tag" && continue
+		at=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)
+		[ -z "$at" ] || [ "$at" = "$head" ] || die "the tag $tag is on another commit and has no GitHub release; create it with: gh release create $tag --verify-tag"
+		tags="$tags $tag"
+	done
 	tags=${tags# }
 	if is_newest; then close_pull_request; fi
 	if [ -z "$tags" ]; then
@@ -241,6 +244,8 @@ clean_up() {
 	rm -rf "$temp"
 }
 
+# Without this, `gh` could send the token of another server to github.com.
+[ "${GITHUB_SERVER_URL:-https://github.com}" = https://github.com ] || die 'this action works only on github.com'
 cd "$GITHUB_WORKSPACE"
 temp=$(mktemp -d "$RUNNER_TEMP/toetag-XXXXXX")
 trap clean_up EXIT
@@ -249,6 +254,7 @@ install_toetag
 case $GITHUB_EVENT_NAME in
 pull_request) check_pull_request ;;
 push | schedule | workflow_dispatch) release ;;
+merge_group) say 'nothing to do: each pull request in the queue had its own check' ;;
 # `pull_request_target` would run with the rights of the repo on the files of a stranger.
 *) die "this action does not support the event $GITHUB_EVENT_NAME; use pull_request and push" ;;
 esac

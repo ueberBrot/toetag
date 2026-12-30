@@ -114,7 +114,8 @@ priv fn press(mut menu: Menu, key: Key) -> bool {
         },
         .Enter => {
             if !menu.has_many && menu.at < shown.len() { menu.items[shown[menu.at]].is_chosen = true }
-            let is_done = menu.items.any({ item => item.is_chosen }) || menu.has_many && !menu.needs_one
+            // After a search, enter without a selection is a mistake.
+            let is_done = menu.items.any({ item => item.is_chosen }) || menu.has_many && !menu.needs_one && menu.filter.is_empty()
             if !is_done { menu.trouble = if menu.has_many { "select one with space first" } else { "nothing has this name" } }
             return is_done
         },
@@ -197,9 +198,9 @@ priv fn menu_lines(menu: Menu, look: Look, size: Size) -> Vec<str> {
         }
     }
     if shown.is_empty() { lines.push(fit("  nothing has this name; backspace deletes letters", size.cols)) }
-    let more = if shown.len() > page { " (${menu.at + 1} of ${shown.len()})" } else { "" }
+    let more = if shown.len() > page { "(${menu.at + 1} of ${shown.len()}) " } else { "" }
     let help = if menu.has_many { "type to search, space selects, enter goes on, ctrl-c stops" } else { "enter selects, ctrl-c stops" }
-    lines.push(if menu.trouble.is_empty() { look.paint(QUIET, fit("  $help$more", size.cols)) } else { look.paint(BAD, fit("! ${menu.trouble}", size.cols)) })
+    lines.push(if menu.trouble.is_empty() { look.paint(QUIET, fit("  $more$help", size.cols)) } else { look.paint(BAD, fit("! ${menu.trouble}", size.cols)) })
     lines
 }
 

@@ -93,6 +93,8 @@ def answer(method, path, query, body, state):
     if path == f"{REPO}/releases" and method == "GET":
         return 200, state["releases"]
     if path == f"{REPO}/releases" and method == "POST":
+        if workflows(body["target_commitish"]) != workflows("main"):
+            return 404, {"message": "Not Found"}
         key = number()
         release = {"id": key, "draft": False, "prerelease": False, "assets": [], "author": BOT, **body}
         release["url"] = f"http://api.github.localhost{REPO}/releases/{key}"
@@ -117,6 +119,11 @@ def answer(method, path, query, body, state):
     if path == "/graphql":
         return 200, {"data": {"repository": {"ref": {"id": "x"} if git("tag", "--list", body["variables"].get("tagName", "?").replace("refs/tags/", "")) else None}}}
     return 404, {"message": f"the test does not know {method} {path}"}
+
+
+def workflows(commit):
+    """GitHub refuses a release for the token of a workflow if these files differ."""
+    return git("ls-tree", "-r", commit, ".github/workflows")
 
 
 def publish(release):

@@ -74,12 +74,12 @@ test "the text for a workspace has a part for each question" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
         let packages = [("cli", "0.1.0"), ("core", "0.10.0"), ("web", "1.0.0-dev")]
         let sources = [Source { dir: name.clone(), manifest: "Package { name: \"$name\", version: \"$version\" }" } for (name, version) in packages]
-        sources.push(Source { dir: "old", manifest: "Package { name: \"old\", version: \"0.0.1\" }" })
+        sources.push(Source { dir: "old", manifest: "Package { name: \"old\", version: \"0.0.1-alpha.1\" }" })
         sources.push(Source { dir: "tools", manifest: "Package { name: \"tools\" }" })
         let changes: Vec<(str, str)> = [("a.md", "---\nweb: patch\ncore: minor\n---\nAdd a cache.\n"), ("b.md", "---\nweb: major\ncli: major\n---\nRemove 日本.\nMore."), ("c-long.md", EMPTY), ("d.md", "---\n---\nFix a test.")]
         write_demo(Files { workspace: true, packages: sources, settings: .Some("{\"fixed\": [], \"ignore\": [\"old\"]}"), changes })?
         let versions = "  cli   0.1.0     -> 1.0.0\n  core  0.10.0    -> 0.11.0\n  web   1.0.0-dev -> 1.0.0\n"
-        let others = "Without a release\n  old    0.0.1  ignored in .toetag/config.json\n  tools         has no version, so it gets no release"
+        let others = "Without a release\n  old    0.0.1-alpha.1  ignored in .toetag/config.json\n  tools                 has no version, so it gets no release"
         assert said(.Status(StatusArgs {})) == "Next versions\n$versions\nWaiting changes\n  major  cli   Remove 日本.\n  major  web   Remove 日本.\n  minor  core  Add a cache.\n  patch  web   Add a cache.\n  empty        needs no release\n  empty        Fix a test.\n\n$others"
         assert said(.Status(StatusArgs { verbose: true })).contains("  major  web   b.md       Remove 日本.\n  minor  core  a.md       Add a cache.\n")
         let colored = text_of(answer(.Status(StatusArgs {}), "/repo")?, Look { has_color: true })
@@ -90,7 +90,7 @@ test "the text for a workspace has a part for each question" {
         assert said(.Version(VersionArgs {})).starts_with("New versions\n$versions\n${files.replace("would create", "created")}")
         // Without a change, only the last part is left.
         for command in [Command.Status(StatusArgs {}), .Version(VersionArgs {})] {
-            assert said(command) == "Without a release\n  cli    1.0.0   no change waits for a release\n  core   0.11.0  no change waits for a release\n  old    0.0.1   ignored in .toetag/config.json\n  tools          has no version, so it gets no release\n  web    1.0.0   no change waits for a release"
+            assert said(command) == "Without a release\n  cli    1.0.0          no change waits for a release\n  core   0.11.0         no change waits for a release\n  old    0.0.1-alpha.1  ignored in .toetag/config.json\n  tools                 has no version, so it gets no release\n  web    1.0.0          no change waits for a release"
         }
     }
 }
@@ -333,6 +333,7 @@ test "the errors for agents name the tools and their arguments" {
             ("version", "{\"nope\":1}", "the arguments are not valid: "),
             ("notes", "{}", "there is no CHANGELOG.md; the version tool creates it"),
             // An agent always gets the names of the files.
+            ("tag", "{\"list\":true,\"dry_run\":true}", "list and dry_run do not go together; use one of them"),
             ("status", "{\"verbose\":true}", "the arguments are not valid: "),
             ("pre_exit", "{}", "there are no pre-releases to end; the pre_enter tool starts them"),
         ]

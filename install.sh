@@ -27,12 +27,15 @@ find_system() {
 	case "$(uname -s)" in
 	Darwin)
 		# With Rosetta, `uname -m` says x86_64 on Apple silicon too.
-		[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || die 'toetag needs a Mac with Apple silicon.'
+		[ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || die 'toetag needs a Mac with Apple silicon.'
 		say macos-arm64
 		;;
 	Linux)
 		case "$(uname -m)" in
-		aarch64 | arm64) say linux-arm64 ;;
+		aarch64 | arm64)
+			grep -w asimddp /proc/cpuinfo | grep -qw atomics || die 'toetag needs a processor with ARMv8.2.'
+			say linux-arm64
+			;;
 		x86_64 | amd64)
 			grep -qw avx2 /proc/cpuinfo || die 'toetag needs a processor with AVX2.'
 			say linux-x86_64
@@ -120,7 +123,7 @@ main() {
 	else
 		mv -f "$stage/toetag" "$program"
 		case $old in
-		'toetag '*) say "updated toetag ${old#toetag } to ${new#toetag } in $folder" ;;
+		'toetag '*) say "replaced toetag ${old#toetag } with ${new#toetag } in $folder" ;;
 		*) say "installed $new in $folder" ;;
 		esac
 	fi
@@ -128,7 +131,7 @@ main() {
 	found=$(command -v toetag || true)
 	if [ -z "$found" ]; then
 		say "your shell does not find it yet; add this line to ~/.zshrc or ~/.bashrc: export PATH=\"$folder:\$PATH\""
-	elif [ "$found" != "$program" ]; then
+	elif [ "$(cd -- "$(dirname -- "$found")" && pwd -P)" != "$(cd -- "$folder" && pwd -P)" ]; then
 		say "your shell uses another toetag first: $found"
 	fi
 }

@@ -78,7 +78,7 @@ tar -czf "$temp/empty/$archive" -C "$temp" old-program
 (cd "$temp/empty" && sum "$archive" >SHA256SUMS.txt)
 
 expect 'first install' 0 'installed toetag 0.0.0-old' install --from "$temp/old"
-expect 'update' 0 "updated toetag 0.0.0-old to $version" install --from "$temp/good"
+expect 'update' 0 "replaced toetag 0.0.0-old with $version" install --from "$temp/good"
 expect 'same version' 0 "toetag $version is already installed" install --from "$temp/good"
 for name in wrong:'does not have the checksum' none:"has no $archive" nosum:'has no checksum' twice:'has no checksum' broken:'does not start here' empty:'has no toetag' missing:'checksums of the release are missing'; do
 	expect "refuses: ${name%%:*}" 1 "${name#*:}" install --from "$temp/${name%%:*}"
@@ -96,7 +96,6 @@ expect 'refuses another system' 1 'no toetag for this system: MINGW64_NT' with w
 fake riscv uname <<<$'#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo riscv64'
 expect 'refuses another processor' 1 'no toetag for this processor: riscv64' with riscv install --from "$temp/good"
 
-ln -s "$real" "$temp/link-toetag"
 mkdir "$temp/links" && ln -s "$real" "$temp/links/toetag"
 expect 'refuses a link' 1 'is a symbolic link' sh "$root/install.sh" --bin-dir "$temp/links" --from "$temp/good"
 mkdir "$temp/locked" && chmod 555 "$temp/locked"
@@ -106,6 +105,11 @@ mkdir "$temp/locked" && chmod 555 "$temp/locked"
 from_other_folder() { (cd "$temp" && env CDPATH="$temp/other" sh "$root/install.sh" --bin-dir relative "$@"); }
 mkdir -p "$temp/other/relative"
 expect 'CDPATH does not change the folder' 0 "in $temp/relative" from_other_folder --from "$temp/good"
+
+ln -s "$bin" "$temp/other-name"
+# shellcheck disable=SC2329
+quiet_with_link() { ! PATH="$temp/other-name:$PATH" install "$@" | grep 'another toetag'; }
+expect 'knows its folder by another name' 0 '' quiet_with_link --from "$temp/good"
 
 # A stop in the middle of the download, by the installer itself.
 fake stop curl <<<$'#!/bin/sh\nkill -TERM $PPID\nsleep 1\nexit 1'

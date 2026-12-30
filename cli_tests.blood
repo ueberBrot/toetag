@@ -311,7 +311,9 @@ priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     std.sys.Fs.rename("${s.dir}/lib", "${s.dir}/lä")?
     git_out(s, ["branch", "--force", "main"])?
     commit(s)?
-    assert toetag_in(s, "lä", ["status", "--since", "HEAD"])?.starts_with("0 demo 0.0.2,")
+    assert toetag_in(s, "lä", ["add", "-b", "patch", "-m", "x"])?.starts_with("0 ")
+    assert toetag_in(s, "lä", ["version"])?.starts_with("0 demo 0.0.2 -> 0.0.3\n")
+    assert toetag_in(s, "lä", ["status", "--since", "HEAD"])?.starts_with("0 demo 0.0.3,")
     assert !std.sys.Fs.exists("${s.dir}/lä/attacked")?
 }
 
