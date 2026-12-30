@@ -310,6 +310,7 @@ has 'an error after the release is only a warning' "$log" '::warning::The action
 has 'with its own text' "$(state '.releases[1].body')" 'Add b.'
 
 echo '# This repo'
+# shellcheck disable=SC2329 # `start` calls it.
 own_package() {
 	mkdir -p .github src/cli
 	cp "$root/package.blood" "$root/README.md" .
