@@ -76,6 +76,11 @@ priv fn new_repo(tmp: std.r#test.TempDir, program: str, name: str) -> Sandbox
     s
 }
 
+/// The install lines for this repo change.
+priv fn set_origin(s: Sandbox) needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = git_out(s, ["remote", "add", "origin", "https://github.com/me/repo.git"])?
+}
+
 priv bundle World = { std.sys.Env, std.sys.Fs, std.sys.Process, std.test.Asserts }
 
 const ATTACK: str = """
@@ -289,6 +294,7 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
 
 /// A package that is not in the root folder of the Git repo.
 priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
+    set_origin(s)?
     std.sys.Fs.remove("${s.dir}/package.blood")?
     let manifest = "Package {\n    name: \"demo\"\n    version: \"0.0.1\"\n    src: \"src\"\n    entry: \"demo.main\"\n}\n"
     put(s, "lib/package.blood", manifest)?
@@ -353,6 +359,7 @@ priv fn verify_lock(s: Sandbox) needs { World } fails { std.sys.IoError } {
 
 /// Turns the repo into a workspace: `lib/b` uses `lib/a`.
 priv fn make_workspace(s: Sandbox, settings: str) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+    set_origin(s)?
     std.sys.Fs.remove("${s.dir}/package.blood")?
     put(s, "workspace.blood", "Workspace { members: [\"lib/*\"] }\n")?
     put(s, "lib/a/package.blood", "Package { name: \"a\", version: \"0.0.0\" }\n")?

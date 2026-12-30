@@ -57,7 +57,7 @@ test "independent packages get a release if a package behind them changes" {
 
 test "a release raises the README of each package" {
     let packages: Vec<Source> = [member("a", "0.0.1", ""), Source { readme: .Some("github:me/repo@v0.0.1 --path ws/pkg/b"), ..member("b", "0.0.1", "") }]
-    let plan = plan(Files { workspace: true, folder: "ws", packages, changes: [("x.md", change_file("b: patch", "x"))] })?
+    let plan = plan(Files { workspace: true, folder: "ws", origin: .Some("me/repo"), packages, changes: [("x.md", change_file("b: patch", "x"))] })?
     assert plan.edits.any({ edit => edit.path == "pkg/b/README.md" && edit.new == .Some("github:me/repo@v0.0.2 --path ws/pkg/b") })
 }
 
@@ -247,9 +247,9 @@ test "pre-releases end in the same release as all changes at once" {
     assert releases > 1000
 }
 
-test "install lines without the current version are named" {
+test "a plan has the note about install lines, if there is a release" {
     for (readme, note) in [
-        ("github:me/repo@v0.0.0 --path pkg/a", "it is not clear which install lines are for this repo and have the version before this release; look at README.md"), ("github:me/repo@v0.0.1 --path pkg/a", ""),
+        ("github:me/repo@v0.0.0 --path pkg/a", "it is not clear which install lines are for this repo and have the version before this release; look at README.md"),
         ("github:me/a@v0.0.0", ""), ("", ""),
     ] {
         let files = Files { workspace: true, packages: [member("a", "0.0.1", "")], readme: .Some(readme.clone()), changes: [("x.md", change_file("a: patch", "x"))] }

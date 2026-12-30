@@ -51,7 +51,7 @@ priv fn init(repo: Repo, dry_run: bool) -> InitState needs { System } fails { Er
         fail Error { message: "the package is in ${std.path.relative(root, repo.dir)}, but the GitHub action works only for a package or a workspace in the root folder of the repo" }
     }
     // The action stops at the same errors.
-    let plan = plan(read_files(repo)?)?
+    let plan = plan_of(repo, read_files(repo)?)?
     if find_workflow(repo)? is .Some(file) { return InitState { dry_run, file, state: .Exists } }
     for name in [WORKFLOW, "$WORKFLOWS/release.yaml"] {
         if read_file(repo, name)?.is_some() { fail Error { message: "$name is there already, for something else; delete it if the action replaces it, or else rename it, then run toetag init again" } }

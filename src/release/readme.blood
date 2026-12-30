@@ -3,7 +3,7 @@ namespace toetag
 
 /// A part of an install line: `github:<owner>/<repo>@<tag>`, with options before or behind it.
 priv struct Install {
-    /// The owner and the name of the repo.
+    /// The owner and the name of the repo, in small letters.
     repo: str
     /// Whether the line has the shared tag, no folder, and the name of the package as its repo or in
     /// `--name`. If not, it can be for another repo.
@@ -11,17 +11,18 @@ priv struct Install {
     /// The index of the package.
     package: u64
     version: str
-    /// The byte in the file where the version starts.
+    /// The bytes in the file where the tag starts and ends.
     at: u64
+    end: u64
 }
 
-/// The version in the tag for a package, now and after the release.
-priv struct Versions { now: str, next: str }
+/// The version for a package now, and the tag after the release if there is a new version.
+priv struct Versions { now: str, next: Option<str> }
 
-/// The versions in the tags of `packages`. One tag for all packages is also for the ones that get no
+/// The versions of `packages`. One tag for all packages is also for the ones that get no
 /// release.
 priv fn tag_versions(packages: Vec<Package>, one_tag: bool) -> Vec<Option<Versions>> {
-    let own = [if !package.ignored { versions_of(package.version, package.next) } else { Option<Versions>.None } for package in packages]
+    let own = [if !package.ignored { versions_of(package.version, package.next, tag_head(package, one_tag)) } else { Option<Versions>.None } for package in packages]
     let now: Option<semver.Version> = .None
     let next: Option<semver.Version> = .None
     for package in packages {
@@ -29,17 +30,18 @@ priv fn tag_versions(packages: Vec<Package>, one_tag: bool) -> Vec<Option<Versio
         now = std.num.max(now, package.version.clone())
         next = std.num.max(next, package.next.clone())
     }
-    let shared = if one_tag { versions_of(now, next) } else { Option<Versions>.None }
+    let shared = if one_tag { versions_of(now, next, "v") } else { Option<Versions>.None }
     [if versions is .Some { versions.clone() } else { shared.clone() } for versions in own]
 }
 
-priv fn versions_of(version: Option<semver.Version>, next: Option<semver.Version>) -> Option<Versions> {
+priv fn versions_of(version: Option<semver.Version>, next: Option<semver.Version>, head: str) -> Option<Versions> {
     let now = version ?? return .None
-    .Some(Versions { now: now.to_str(), next: (next ?? now).to_str() })
+    .Some(Versions { now: now.to_str(), next: if next is .Some(new) { .Some("$head$new") } else { .None } })
 }
 
 /// The install lines of `packages` in `source`. A tag is `v<version>` if `one_tag`, or else
-/// `<package>-v<version>`. `prefix` is the folder of the workspace in the Git repo.
+/// `<package>-v<version>`. After a change of the settings, the tag of the current version can still
+/// have the other form. `prefix` is the folder of the workspace in the Git repo.
 priv fn find_installs(source: str, packages: Vec<Package>, prefix: str, one_tag: bool) -> Vec<Install> {
     let folders = [std.path.normalize("/$prefix/${package.dir}") for package in packages]
     let found: Vec<Install> = []
@@ -55,22 +57,26 @@ priv fn find_installs(source: str, packages: Vec<Package>, prefix: str, one_tag:
         let sign = if slash > owner && source[slash..].starts_with("/") { source.skip_bytes(slash + 1, is_name_byte) } else { continue }
         if !source[sign..].starts_with("@") { continue }
         let end = source.skip_bytes(sign + 1, { b => is_name_byte(b) || b == '+' })
+        // Such as `v1.0.0/docs`, which is another tag.
+        if source[end..].starts_with("/") { continue }
         // A period can end the sentence.
         let tag: view str = source[sign + 1..source.rskip_bytes(end, { b => b == '.' })]
         options.push(" ${source[end..command_end(source, end)]}")
 
         let folder = option(options, "--path")
-        let name = option(options, "--name") ?? source[slash + 1..sign].clone()
-        for i in 0..packages.len() {
-            let head = tag_head(packages[i], one_tag)
-            let version = tag.strip_prefix(head) ?? continue
+        let repo = source[owner..sign].strip_suffix(".git") ?? source[owner..sign].clone()
+        let name = option(options, "--name") ?? repo.split("/")[1].clone()
+        for i in 0..packages.len() { for is_shared in [one_tag, !one_tag] {
+            let version = tag.strip_prefix(tag_head(packages[i], is_shared)) ?? continue
+            let is_current = !packages[i].ignored && packages[i].version is .Some(current) && current.to_str() == version
+            if is_shared != one_tag && !is_current { continue }
             // The tag of one package can install another one from the same commit.
-            let is_package = !one_tag || if folder is .Some(path) { std.path.normalize("/$path") == folders[i] } else { folders[i] == "/" && name == packages[i].name }
+            let is_package = !is_shared || if folder is .Some(path) { std.path.normalize("/$path") == folders[i] } else { folders[i] == "/" && name == packages[i].name }
             if is_package && (try semver.Version.parse(version)).is_ok() {
-                let is_own = one_tag && folder.is_none()
-                found.push(Install { repo: source[owner..sign].clone(), is_own, package: i, version, at: sign + 1 + head.len() })
+                let is_own = is_shared && folder.is_none()
+                found.push(Install { repo: repo.ascii_lower_str(), is_own, package: i, version, at: sign + 1, end: sign + 1 + tag.len() })
             }
-        }
+        } }
     }
     found
 }
@@ -115,25 +121,12 @@ priv fn option(command: str, name: str) -> Option<str> {
     .None
 }
 
-/// The repo that most of the lines with a current version have. Empty if there is no such line, or
-/// if two repos have the same number.
-priv fn own_repo(found: Vec<Vec<Install>>, versions: Vec<Option<Versions>>) -> str {
-    let repos: Vec<str> = []
-    for installs in found { repos.append_move([i.repo.clone() for i in installs if versions[i.package] is .Some(v) && v.now == i.version]) }
-    repos.sort()
-    let own = ""
-    let most: u64 = 0
-    let from: u64 = 0
-    for i in 0..repos.len() {
-        if repos[i] != repos[from] { from = i }
-        let count = i + 1 - from
-        if count > most {
-            own = repos[i].clone()
-            most = count
-        } else if count == most { own = "" }
-    }
-    own
+/// Whether the line is for the repo `origin`. If that is not known, only its own lines are sure.
+priv fn is_ours(install: Install, origin: Option<str>) -> bool {
+    if origin is .Some(name) { install.repo == name.ascii_lower_str() } else { install.is_own }
 }
+
+priv fn is_current(install: Install, versions: Vec<Option<Versions>>) -> bool { versions[install.package] is .Some(v) && v.now == install.version }
 
 /// The text of the file `path` with the next versions in the lines `installs`.
 ///
@@ -142,15 +135,16 @@ priv fn own_repo(found: Vec<Vec<Install>>, versions: Vec<Option<Versions>>) -> s
 priv fn set_installs(path: str, source: str, installs: Vec<Install>, versions: Vec<Option<Versions>>) -> str fails { Error } {
     // Whether a line of the package has the current version.
     let known = [false for _ in versions]
-    for install in installs { if versions[install.package] is .Some(v) && v.now == install.version { known[install.package] = true } }
+    for install in installs { if is_current(install, versions) { known[install.package] = true } }
     let out = ""
     let copied: u64 = 0
     for install in installs {
         let .Some(version) = versions[install.package] else { continue }
         if install.version == version.now {
+            let .Some(tag) = version.next else { continue }
             out.push(source[copied..install.at])
-            out.push(version.next)
-            copied = install.at + version.now.len()
+            out.push(tag)
+            copied = install.end
         } else if !known[install.package] {
             let line = source[..install.at].count("\n") + 1
             fail Error { message: "$path installs v${install.version} in line $line, but the version is ${version.now}; make them equal" }
@@ -160,18 +154,20 @@ priv fn set_installs(path: str, source: str, installs: Vec<Install>, versions: V
     out
 }
 
-/// The texts `readmes` with the next versions of `packages` in their install lines. If there are
-/// install lines, but it is not clear which repo is this one, `note` says so.
-priv fn update_readmes(readmes: Vec<(str, str)>, packages: Vec<Package>, prefix: str, one_tag: bool, mut note: str) -> Vec<str> fails { Error } {
+/// The texts `readmes` with the next versions of `packages` in the install lines of the repo
+/// `origin`. If there are lines that can be for this repo but do not change, `note` says so.
+priv fn update_readmes(readmes: Vec<(str, str)>, packages: Vec<Package>, prefix: str, one_tag: bool, origin: Option<str>, mut note: str) -> Vec<str> fails { Error } {
     let versions = tag_versions(packages, one_tag)
     let found = [find_installs(text, packages, prefix, one_tag) for (_, text) in readmes]
-    let own = own_repo(found, versions)
-    if own.is_empty() && packages.any({ package => package.next.is_some() }) && found.find_index({ installs => !installs.is_empty() }) is .Some(first) {
-        note.push("it is not clear which install lines are for this repo and have the version before this release; look at ${readmes[first].0}")
+    let is_sure = origin.is_some()
+    let is_done = is_sure && found.any({ installs => installs.any({ install => is_ours(install, origin) }) })
+    if !is_done && packages.any({ package => package.next.is_some() }) {
+        let left = found.find_index({ installs => installs.any({ install => !is_ours(install, origin) && (!is_sure || is_current(install, versions)) }) })
+        if left is .Some(i) { note.push("it is not clear which install lines are for this repo and have the version before this release; look at ${readmes[i].0}") }
     }
     let texts: Vec<str> = []
     for i in 0..readmes.len() {
-        let installs = [install.clone() for install in found[i] if install.is_own || install.repo == own]
+        let installs = [install.clone() for install in found[i] if is_ours(install, origin)]
         texts.push(set_installs(readmes[i].0, readmes[i].1, installs, versions)?)
     }
     texts

@@ -7,6 +7,8 @@ priv struct Files {
     workspace: bool = false
     /// The folder of the package or the workspace, from the root folder of the Git repo.
     folder: str = ""
+    /// The name of the repo on GitHub, such as `me/demo`, if it is known.
+    origin: Option<str> = .None
     packages: Vec<Source>
     /// The README of a workspace without a package in its first folder.
     readme: Option<str> = .None
@@ -215,7 +217,7 @@ priv fn make_edits(
     }
     let readmes = [(std.path.join(package.dir, "README.md"), package.files.readme.clone() ?? continue) for package in packages]
     if files.readme is .Some(text) { readmes.push(("README.md", text.clone())) }
-    let texts = update_readmes(readmes, packages, files.folder, one_tag, mut note)?
+    let texts = update_readmes(readmes, packages, files.folder, one_tag, files.origin, mut note)?
     for i in 0..readmes.len() {
         let (path, old) = readmes[i].clone()
         if texts[i] != old { edits.push(Edit { path, old: .Some(old), new: .Some(texts[i].clone()) }) }

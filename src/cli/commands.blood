@@ -24,12 +24,14 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
     match command {
         .Add(args) => .Added(add(repo, start, args, by_agent)?),
         .Status(args) => {
-            let plan = plan(read_files(repo)?)?
+            let plan = plan_of(repo, read_files(repo)?)?
             if args.since is .Some(name) { check_since(repo, plan.packages, name)? }
             .Status { state: StatusState { packages: package_states(plan), changes: [change_state(change) for change in plan.changes] }, has_files: args.verbose }
         },
         .Version(args) => {
-            let plan = plan(read_files(repo)?)?
+            let files = read_files(repo)?
+            files.origin = origin_of(repo)
+            let plan = plan(files)?
             if !args.dry_run { apply(repo, plan.edits)? }
             let files = [FileState {
                 path: edit.path.clone(),
@@ -40,7 +42,7 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
         .Tag(args) => {
             // The command line refuses this itself, but not `toetag mcp`.
             if args.list && args.dry_run { fail Error { message: "list and dry_run do not go together; use one of them" } }
-            let plan = plan(read_files(repo)?)?
+            let plan = plan_of(repo, read_files(repo)?)?
             if args.list { .TagNames(list_tags(repo, plan)?) } else { .Tags(create_tags(repo, plan, args.dry_run)?) }
         },
         .Notes(args) => notes(repo, args.of)?,
@@ -50,6 +52,15 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
         .Mcp | .Upgrade => fail Error { message: "this command has no answer; run it in a terminal" },
     }
 }
+
+/// Plans a release that will not happen now. Without the name of the repo, an install line of a fork
+/// can look wrong. Starting Git takes time, so only an error asks for the name.
+priv fn plan_of(repo: Repo, files: Files) -> Plan needs { System } fails { Error } {
+    try { plan(files)? } catch { Error { .. } => plan(Files { origin: origin_of(repo), ..files.clone() })? }
+}
+
+/// The name of the repo on GitHub. `toetag version` works without Git too.
+priv fn origin_of(repo: Repo) -> Option<str> needs { System } { (try github_repo(repo.git.clone() ?? return .None)).ok() ?? .None }
 
 priv fn add(repo: Repo, start: str, args: AddArgs, by_agent: bool) -> ChangeState needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     // The command line refuses this itself, but not `toetag mcp`.
@@ -108,12 +119,12 @@ priv fn check_picks(packages: Vec<Package>, picks: Vec<Pick>) fails { Error } {
     }
 }
 
-priv fn enter_pre(repo: Repo, name: str) -> PreState needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+priv fn enter_pre(repo: Repo, name: str) -> PreState needs { System } fails { Error, std.sys.IoError } {
     let files = read_files(repo)?
     let used = if files.pre is .Some(source) { read_json<Pre>(PRE, source)?.used } else { [] }
     files.pre = .Some(render_pre(Pre { tag: name.clone(), used }))
     // Fails if the name is not valid, or if it is lower than the one of a version now.
-    for package in plan(files)?.packages {
+    for package in plan_of(repo, files)?.packages {
         let version = package.version ?? continue
         if is_prerelease(package) && next_version(version, .Patch, .Some(name.clone()))? <= version {
             fail Error { message: "${package.name} has $version, and versions with $name would be lower; choose a name that comes later in the alphabet" }
