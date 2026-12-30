@@ -144,7 +144,7 @@ priv fn release_commit(root: str, version: str) -> str needs { Git } fails { Err
     if out.status != .Code(0) {
         fail Error { message: "git could not read the commit of v$version from $url: ${std.text.join(out.stderr.lines(), " ").trim()}; look at your network, then try again" }
     }
-    commit_in(out.stdout.replace("\t", " ").lines(), tag) ?? fail Error {
+    index_refs(out.stdout.replace("\t", " ").lines()).get_cloned(tag) ?? fail Error {
         message: "toetag $version is not released, so there is no action for it; install the latest release: curl -fsSL $INSTALLER | sh"
     }
 }

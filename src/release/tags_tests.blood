@@ -1,0 +1,9 @@
+namespace toetag
+
+test "the last ref wins and only the exact name matches" {
+    let refs = index_refs(["aaa HEAD", "bbb refs/tags/v1", "ccc refs/tags/v1^{}", "ddd refs/tags/v10", "bad"])
+    assert refs.get_cloned("HEAD") == .Some("aaa")
+    assert refs.get_cloned("refs/tags/v1") == .Some("ccc")
+    assert refs.get_cloned("refs/tags/v10") == .Some("ddd")
+    assert refs.get_cloned("refs/tags/v").is_none()
+}

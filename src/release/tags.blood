@@ -6,11 +6,11 @@ priv struct Tags {
     names: Vec<str>
     /// The commit that is checked out, or nothing if there is none yet.
     head: str
-    /// The output of `git show-ref` for the names.
-    refs: Vec<str>
+    /// Commits by full ref name, with annotated tags peeled.
+    refs: std.BTreeMap<str, str>
 }
 
-priv fn Tags.commit(tags: Tags, name: str) -> Option<str> { commit_in(tags.refs, "refs/tags/$name") }
+priv fn Tags.commit(tags: Tags, name: str) -> Option<str> { tags.refs.get_cloned("refs/tags/$name") }
 
 /// The tags of all packages whose current version has a section in the changelog. A tag does not
 /// have to exist yet.
@@ -40,18 +40,18 @@ priv fn read_tags(repo: Repo, packages: Vec<Package>, one_tag: bool) -> Tags nee
     // Each line is a commit and a name. An annotated tag has a second line with `^{}` for its commit.
     let args: Vec<str> = ["show-ref", "--head", "--dereference", "--", "HEAD"]
     for package in packages { for is_shared in [true, false] { args.push("refs/tags/${tag_of(package, is_shared)}") } }
-    let refs = (read_answer(git(root, args)?, "show-ref")? ?? "").lines()
+    let refs = index_refs((read_answer(git(root, args)?, "show-ref")? ?? "").lines())
     let names: Vec<str> = []
     for package in packages {
         let name = tag_of(package, one_tag)
         // The settings can change after a release. Then its tag has the other form.
         let other = tag_of(package, !one_tag)
-        let is_other = commit_in(refs, "refs/tags/$name").is_none() && commit_in(refs, "refs/tags/$other") is .Some(at) && has_version(repo, at, package)?
+        let is_other = refs.get_cloned("refs/tags/$name").is_none() && refs.get_cloned("refs/tags/$other") is .Some(at) && has_version(repo, at, package)?
         names.push(if is_other { other } else { name })
     }
     names.sort()
     names.dedup()
-    Tags { names, head: commit_in(refs, "HEAD") ?? "", refs }
+    Tags { names, head: refs.get_cloned("HEAD") ?? "", refs }
 }
 
 /// Fails if a next version has a tag already, such as after a revert. It would get no release.
@@ -158,12 +158,14 @@ priv fn has_version(repo: Repo, at: str, package: Package) -> bool needs { Git }
     false
 }
 
-/// The commit of `name` in the output of `git show-ref`.
-priv fn commit_in(refs: Vec<str>, name: str) -> Option<str> {
-    let found: Option<str> = .None
-    for line in refs {
+/// Read the output once for all packages. For an annotated tag, the later
+/// `^{}` line replaces the tag object's ID with the commit it points to.
+priv fn index_refs(lines: Vec<str>) -> std.BTreeMap<str, str> {
+    let refs = std.BTreeMap.new<str, str>()
+    for line in lines {
         let parts = line.split_once(" ") ?? continue
-        if parts.after == name || parts.after == "$name^{}" { found = .Some(parts.before) }
+        let name = parts.after.strip_suffix("^{}") ?? parts.after
+        refs.insert(name, parts.before)
     }
-    found
+    refs
 }
