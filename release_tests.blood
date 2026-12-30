@@ -164,6 +164,23 @@ test "a release that stops halfway is not released again" {
     }
 }
 
+test "the changelog and a change file that comes back wait for the disk" {
+    let files: Vec<(str, u64)> = [("CHANGELOG.md", 5), (".toetag/new.md", 5), ("README.md", 3)]
+    for (name, want) in files {
+        let steps: u64 = 0
+        for n in 0..10 {
+            provide { std.sys.MemFs } {
+                write_demo(demo_files([("a.md", PATCH)]))?
+                let repo = find_repo("/repo")?
+                let failed = provide { FailAt(n, std.u64.MAX) } { (try write_file(repo, name, .Some("x"))).is_err() }
+                if failed { steps += 1 }
+            }
+        }
+        // Two of five steps wait for the disk: one for the file, one for its folder.
+        assert steps == want
+    }
+}
+
 test "an undo that stops halfway loses no change" {
     let halfway: u64 = 0
     for n in 0..11 {
