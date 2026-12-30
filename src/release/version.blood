@@ -6,7 +6,7 @@ namespace toetag
 /// A pre-release is raised already, so 1.1.0-rc.0 gives 1.1.0, unless the bump needs more. In this
 /// way, some changes one after the other give the same version as all of them at once.
 priv fn raise(version: semver.Version, bump: Bump) -> semver.Version fails { std.Overflow } {
-    let fits = match bump { .Patch => true, .Minor => version.patch == 0, .Major => version.minor == 0 && version.patch == 0 }
+    let fits = match bump { .Patch => true, .Minor => version.patch == 0, .Major => version.major > 0 && version.minor == 0 && version.patch == 0 }
     if version.is_prerelease() && fits { return semver.Version.new(version.major, version.minor, version.patch) }
     match bump {
         .Patch => semver.Version.new(version.major, version.minor, version.patch.checked_add(1)?),

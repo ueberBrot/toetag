@@ -32,6 +32,7 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
             let files = read_files(repo)?
             files.origin = origin_of(repo)
             let plan = plan(files)?
+            check_sizes(plan.edits)?
             if !args.dry_run { apply(repo, plan.edits)? }
             let files = [FileState {
                 path: edit.path.clone(),
@@ -96,7 +97,7 @@ priv fn given_picks(packages: Vec<Package>, repo: Repo, start: str, args: AddArg
     let all = with_version(packages)
     let dir = "${std.path.relative(repo.dir, std.sys.Fs.resolve(start)?)}/"
     // The inner one of two packages is the later one, and it can be one without a version.
-    let inside = [i for i in 0..packages.len() if dir.starts_with("${packages[i].dir}/")]
+    let inside = [i for i in 0..packages.len() if packages[i].dir.is_empty() || dir.starts_with("${packages[i].dir}/")]
     let only = if all.len() == 1 { all } else { inside }
     if only.is_empty() || packages[only[only.len() - 1]].version.is_none() { [] } else { [Pick { name: packages[only[only.len() - 1]].name.clone(), bump: args.bump }] }
 }

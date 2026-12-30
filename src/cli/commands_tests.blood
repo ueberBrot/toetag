@@ -86,6 +86,17 @@ test "add in a workspace needs to know the package" {
     }
 }
 
+test "add finds the package in the first folder of a workspace" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
+        write_demo(Files { workspace: true, packages: [Source { ..demo() }, member("a", "0.0.1", "")], changes: [] })?
+        std.sys.write_text("/repo/workspace.blood", "Workspace { members: [\".\", \"pkg/*\"] }")?
+        std.sys.Fs.make_dir_all("/repo/src")?
+        for (dir, name) in [("", "demo"), ("/src", "demo"), ("/pkg", "demo"), ("/pkg/a", "a")] {
+            assert answer(.Add(AddArgs { bump: .Some(.Patch), message: .Some("x") }), "/repo$dir")? is .Added(state) && state.packages[0].name == name
+        }
+    }
+}
+
 test "status and version say what waits" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([("a.md", "---\ndemo: patch\n---\nFix \u{1b}[31ma.\nMore."), ("b\n.md", EMPTY)]))?

@@ -3,7 +3,7 @@ namespace toetag
 test "a bump follows SemVer" {
     for (from, bump, to) in [
         ("0.0.1", Bump.Patch, "0.0.2"), ("0.0.1", Bump.Minor, "0.1.0"), ("0.0.1", Bump.Major, "1.0.0"),
-        ("1.2.3", Bump.Patch, "1.2.4"), ("1.2.3", Bump.Minor, "1.3.0"), ("1.2.3", Bump.Major, "2.0.0"), ("0.9.9", Bump.Patch, "0.9.10"),
+        ("1.2.3", Bump.Patch, "1.2.4"), ("1.2.3", Bump.Minor, "1.3.0"), ("1.2.3", Bump.Major, "2.0.0"), ("0.9.9", Bump.Patch, "0.9.10"), ("0.0.0-dev", Bump.Major, "1.0.0"),
     ] {
         assert raise(semver.Version.parse(from)?, bump)?.to_str() == to
     }

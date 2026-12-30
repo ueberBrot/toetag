@@ -129,7 +129,7 @@ test "a changelog that would be too big changes nothing" {
         let old = "## 0.0.1\n\n${"x".repeat(MAX_FILE - 40)}\n"
         write_demo(Files { packages: [Source { changelog: .Some(old), ..demo() }], changes: [("a.md", PATCH)] })?
         let before = snapshot()?
-        assert command(.Version(VersionArgs {})) == "CHANGELOG.md would be too big; toetag reads files up to 16 MiB, so move old versions to another file"
+        for dry_run in [true, false] { assert command(.Version(VersionArgs { dry_run })) == "CHANGELOG.md would be too big; toetag reads files up to 16 MiB, so move old versions to another file" }
         assert snapshot()? == before
     }
 }

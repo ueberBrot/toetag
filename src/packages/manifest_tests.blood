@@ -88,7 +88,7 @@ test "the members of a workspace are the strings in the list" {
     for source in [
         "", "Workspace {}", "Workspace { default: \"a\" }", "Package { members: [\"a\"] }", "Workspace { members: [\"a\"",
         "Workspace { members: 1, toolchain: \"0.0.26\" }", "Workspace { members: [\"a\", r\"b\"] }", "Workspace { members: [\"a\", r#\"b\"#] }",
-        "Workspace { members: [\"a\", \"\\u{62}\"] }",
+        "Workspace { members: [\"a\", \"\\u{62}\"] }", "Workspace { members: [\"a\", 1] }",
     ] {
         assert (try parse_members(source)).is_err()
     }

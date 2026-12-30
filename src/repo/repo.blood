@@ -118,12 +118,16 @@ priv fn read_file(repo: Repo, name: str) -> Option<str> needs { std.sys.Fs } fai
     }
 }
 
-/// Makes all edits. If one fails, undoes them, and the error names the files that it could not
-/// restore.
-priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+/// Fails if `toetag` could not read one of the files after the edits.
+priv fn check_sizes(edits: Vec<Edit>) fails { Error } {
     for edit in edits {
         if (edit.new ?? "").len() > MAX_FILE { fail Error { message: "${edit.path} would be too big; toetag reads files up to ${MAX_FILE / 1_048_576} MiB, so move old versions to another file" } }
     }
+}
+
+/// Makes all edits. If one fails, undoes them, and the error names the files that it could not
+/// restore.
+priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     remove_leftovers(repo, edits)?
     // The undo needs the permissions of the files that are deleted.
     let modes: Vec<Option<u32>> = []
