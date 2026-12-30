@@ -7,4 +7,3 @@
 *.lib
 *.exp
 .DS_Store
-.*.blood-tmp-*/

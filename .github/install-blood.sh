@@ -24,20 +24,12 @@ case "$sum" in
 	;;
 esac
 test "${#sum}" -eq 64
-if [ -e "$dest" ]; then
-	echo "$dest already exists. Delete it, or choose another folder." >&2; exit 1
-fi
 mkdir -m 700 "$dest"
 cd "$dest"
 curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error --retry 3 -o "$file" \
 	"https://github.com/anomalyco/blood/releases/download/v$version/$file"
-printf '%s  %s\n' "$sum" "$file" >archive.sha256
-if command -v shasum >/dev/null; then
-	shasum -a 256 -c archive.sha256
-else
-	sha256sum -c archive.sha256
-fi
+printf '%s  %s\n' "$sum" "$file" | if command -v shasum >/dev/null; then shasum -a 256 -c -; else sha256sum -c -; fi
 tar -xzf "$file"
-rm "$file" archive.sha256
+rm "$file"
 test -s std-store/sysroot.k2
 ./blood --version
