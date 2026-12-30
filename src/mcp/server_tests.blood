@@ -63,7 +63,7 @@ test "an agent gets the same answers as the command line" {
         for i in 0..cases.len() {
             let reply = std.json.decode<Reply>(answers[i + 1])?
             assert reply.id == .Some(i + 1)
-            let .Some(result) = reply.result else { assert false; return }
+            let assert .Some(result) = reply.result
             let text = result.content[0].text
             if result.is_error == .Some(true) { assert "1 ${json_of_error(text)}" == for_agents(want[i]) } else {
                 assert "0 $text" == want[i]
@@ -127,7 +127,7 @@ test "the errors for agents name the tools and their arguments" {
             ("pre_exit", "{}", "there are no pre-releases to end; the pre_enter tool starts them"),
         ]
         for (tool, arguments, want) in cases {
-            let .Some(result) = std.json.decode<Reply>(served([HELLO, call(1, tool, arguments)])?[1])?.result else { assert false; return }
+            let assert .Some(result) = std.json.decode<Reply>(served([HELLO, call(1, tool, arguments)])?[1])?.result
             assert result.is_error == .Some(true)
             if want.ends_with(": ") { assert result.content[0].text.starts_with(want) } else { assert result.content[0].text == want }
         }
