@@ -597,14 +597,19 @@ priv fn verify_upgrade(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     assert !std.sys.Fs.exists("${s.dir}/asked")?
 }
 
-/// Runs `toetag init` with the repos in `.git/action` and `.git/demo` instead of the ones on GitHub.
+/// Uses the repos in `.git/action` and `.git/demo` instead of the ones on GitHub. A Git hook sets
+/// `GIT_DIR` to another repo.
+priv fn init_env(s: Sandbox) -> Vec<str> {
+    [
+        "GIT_DIR=${s.dir}/.git/action", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=url.${s.dir}/.git/action.insteadOf", "GIT_CONFIG_VALUE_0=https://github.com/ueberBrot/toetag",
+        "GIT_CONFIG_KEY_1=url.${s.dir}/.git/demo.insteadOf", "GIT_CONFIG_VALUE_1=https://me:password@github.com/me/demo.git",
+    ]
+}
+
 priv fn run_init(s: Sandbox, args: Vec<str>) -> str needs { World } fails { std.sys.IoError } {
     let argv: Vec<str> = [s.program.clone(), "init"]
     argv.append_cloned(args)
-    toetag_with(s, "", argv, [
-        "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=url.${s.dir}/.git/action.insteadOf", "GIT_CONFIG_VALUE_0=https://github.com/ueberBrot/toetag",
-        "GIT_CONFIG_KEY_1=url.${s.dir}/.git/demo.insteadOf", "GIT_CONFIG_VALUE_1=https://me:password@github.com/me/demo.git",
-    ])?
+    toetag_with(s, "", argv, init_env(s))?
 }
 
 /// The version of `toetag` in its own `package.blood`. A release changes it in `args.blood` too.
@@ -628,7 +633,13 @@ priv fn verify_init(s: Sandbox) needs { World } fails { Error, std.sys.IoError, 
     let commit = git_out(s, ["rev-parse", "HEAD"])?
     let text = workflow_text("main", version, commit)
     assert run_init(s, ["--dry-run"])? == "0 would create $WORKFLOW:\n\n${text.trim_end()}"
+    put(s, ".git/calls", "$HELLO\n${call(1, "init", "{\"dry_run\":true}")}\n")?
+    let answer = toetag_with(s, "", ["/bin/sh", "-c", "exec \"$$1\" mcp < .git/calls", "sh", s.program.clone()], init_env(s))?
+    assert answer.contains("\"structuredContent\":{\"dry_run\":true,\"file\":\"$WORKFLOW\",\"state\":\"created\",")
     assert !std.sys.Fs.exists("${s.dir}/.github")?
+    std.sys.Fs.make_dir_all("${s.dir}/.github/dependabot.yml")?
+    assert run_init(s, [])?.starts_with("1 toetag: .github/dependabot.yml ") && !std.sys.Fs.exists(file)?
+    std.sys.Fs.remove_tree("${s.dir}/.github")?
     // Nobody sees the password of the address.
     git_out(s, ["remote", "add", "origin", "https://me:password@github.com/me/demo.git"])?
     put(s, "CHANGELOG.md", "## 0.0.1\n\nx\n")?

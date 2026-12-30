@@ -57,16 +57,19 @@ priv fn init(repo: Repo, dry_run: bool) -> InitState needs { System } fails { Er
         if read_file(repo, name)?.is_some() { fail Error { message: "$name is there already, for something else; delete it if the action replaces it, or else rename it, then run toetag init again" } }
     }
     let branch = default_branch(root)?
-    let version = cli.describe<Args>("toetag").version.replace("toetag ", "")
+    let version = program_version()
     let commit = release_commit(root, version)?
     let text = workflow_text(branch, version, commit)
+    // If something is wrong here, no file is written.
+    let steps = steps_for(github_repo(root)?)
+    let notes = notes_for(repo, plan)?
     if !dry_run {
         std.sys.Fs.make_dir_all(std.path.join(repo.dir, WORKFLOWS))?
         write_file(repo, WORKFLOW, .Some(text.clone()), .None)?
     }
     InitState {
         dry_run, file: WORKFLOW, state: .Created, branch: .Some(branch), version: .Some(version), commit: .Some(commit), text: .Some(text),
-        steps: steps_for(github_repo(root)?), notes: notes_for(repo, plan)?,
+        steps, notes,
     }
 }
 
@@ -76,15 +79,8 @@ priv fn workflow_text(branch: str, version: str, commit: str) -> str {
 
 /// The workflow that uses the action, if there is one.
 priv fn find_workflow(repo: Repo) -> Option<str> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    for folder in [".github", WORKFLOWS] {
-        match stat(std.path.join(repo.dir, folder))? {
-            .None => return .None,
-            .Some(found) if found.kind == .Dir => {},
-            _ => fail Error { message: "$folder is not a folder; delete it, or replace it with a folder" },
-        }
-    }
+    for folder in [".github", WORKFLOWS] { if !has_folder(repo, folder)? { return .None } }
     let names = [entry.name.clone() for entry in std.sys.Fs.list(std.path.join(repo.dir, WORKFLOWS))? if entry.name.ends_with(".yml") || entry.name.ends_with(".yaml")]
-    names.sort()
     for name in names {
         let source = read_file(repo, "$WORKFLOWS/$name")? ?? continue
         if source.lines().any(uses_action) { return .Some("$WORKFLOWS/$name") }
@@ -117,7 +113,7 @@ priv fn find_branch(root: str) -> Option<str> needs { Git } fails { Error, std.s
     if answer is .Some(out) && out.stdout.starts_with("ref: refs/heads/") { return .Some(out.stdout.split("\t")[0].replace("ref: refs/heads/", "")) }
     let is_new = commit_of(root, "HEAD")?.is_none()
     let head = read_answer(git(root, ["symbolic-ref", "--quiet", if is_new { "HEAD" } else { "refs/remotes/origin/HEAD" }])?, "symbolic-ref")?
-    if head is .Some(name) { return .Some(name.trim().replace("refs/heads/", "").replace("refs/remotes/origin/", "")) }
+    if head is .Some(name) { return (try name.trim().strip_prefix(if is_new { "refs/heads/" } else { "refs/remotes/origin/" })).ok() }
     for place in ["refs/remotes/origin", "refs/heads"] {
         let found: Vec<str> = []
         for name in ["main", "master"] { if commit_of(root, "$place/$name")?.is_some() { found.push(name.clone()) } }
@@ -128,9 +124,10 @@ priv fn find_branch(root: str) -> Option<str> needs { Git } fails { Error, std.s
 
 /// What `git ls-remote` answers. It never waits for a password, and not long for the network.
 priv fn ls_remote(root: str, args: Vec<str>) -> std.sys.Output needs { Git } fails { std.sys.IoError } {
-    let words: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true"]
-    if std.sys.Env.var("GIT_SSH_COMMAND").is_none() { words.push("GIT_SSH_COMMAND=ssh -oBatchMode=yes") }
-    words.append_cloned(["git", "ls-remote"])
+    // As in `git`, `origin` must be the one of this repo.
+    let words: Vec<str> = [
+        "-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "SSH_ASKPASS=true", "SSH_ASKPASS_REQUIRE=force", "git", "ls-remote",
+    ]
     words.append_cloned(args)
     std.sys.Process.run_status(std.sys.Command { args: words, cwd: root.clone(), timeout_ns: 30_000_000_000, ..std.sys.command("env") })?
 }
@@ -167,8 +164,8 @@ priv fn github_repo(root: str) -> Option<str> needs { Git } fails { Error, std.s
 priv fn repo_of(url: str) -> Option<str> {
     let lower = url.ascii_lower_str()
     let at = lower.find("github.com") ?? return .None
-    let before = lower[..at].clone()
-    let after = url[at + "github.com".len()..].clone()
+    let before = lower[..at]
+    let after = url[at + "github.com".len()..]
     if !["", "https://", "http://", "https://www."].any({ start => before == start }) && !before.ends_with("@") || !after.starts_with("/") && !after.starts_with(":") { return .None }
     let path = after[1..].clone()
     let path = path.strip_suffix("/") ?? path
@@ -192,9 +189,18 @@ priv fn steps_for(repo: Option<str>) -> Vec<str> {
 /// What is not the same for each repo.
 priv fn notes_for(repo: Repo, plan: Plan) -> Vec<str> needs { System } fails { Error, std.sys.IoError } {
     let notes: Vec<str> = ["If the repo allows only selected actions, allow actions/checkout@* and $ACTION@* on the same page."]
-    let missing = try { [tag.name.clone() for tag in tag_states(find_tags(repo, plan)?) if tag.state == .Missing] } catch { Error { .. } => [], _ => ? }
-    if !missing.is_empty() {
-        notes.push("The first run creates the release ${std.text.join(missing, ", ")}, if GitHub does not have it: CHANGELOG.md has a section for it, but this clone has no tag.")
+    // With a waiting change, the first run opens a pull request instead.
+    if !plan.packages.any({ package => package.next.is_some() }) {
+        let missing = try { [tag.name.clone() for tag in tag_states(find_tags(repo, plan)?) if tag.state == .Missing] } catch {
+            Error { message } => {
+                notes.push("The action can't make a release yet: $message.")
+                []
+            },
+            _ => ?
+        }
+        if !missing.is_empty() {
+            notes.push("The first run creates the release ${std.text.join(missing, ", ")}, if GitHub does not have it: CHANGELOG.md has a section for it, but this clone has no tag.")
+        }
     }
     let has_dependabot = false
     for name in [".github/dependabot.yml", ".github/dependabot.yaml"] { if (read_file(repo, name)? ?? "").contains("github-actions") { has_dependabot = true } }

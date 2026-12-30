@@ -86,12 +86,12 @@ priv fn read_changes(repo: Repo) -> Vec<(str, str)> needs { std.sys.Fs } fails {
     changes
 }
 
-/// Whether the package has a `.toetag` folder. A symlink could lead out of the repo.
-priv fn has_folder(repo: Repo) -> bool needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    match stat(std.path.join(repo.dir, ".toetag"))? {
+/// Whether the package has the folder `name`. A symlink could lead out of the repo.
+priv fn has_folder(repo: Repo, name: str = ".toetag") -> bool needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    match stat(std.path.join(repo.dir, name))? {
         .None => false,
         .Some(found) if found.kind == .Dir => true,
-        _ => fail Error { message: ".toetag is not a folder; delete it, or replace it with a folder" },
+        _ => fail Error { message: "$name is not a folder; delete it, or replace it with a folder" },
     }
 }
 

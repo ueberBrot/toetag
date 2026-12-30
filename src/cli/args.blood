@@ -16,6 +16,9 @@ priv struct Args {
     command: Command
 }
 
+/// The version of this program, such as `0.0.1`.
+priv fn program_version() -> str { cli.describe<Args>("toetag").version.replace("toetag ", "") }
+
 @derive(cli.Command)
 priv enum Command {
     @cli.Command(help: "Describe a change in a new file in .toetag/. In a terminal, asks for what is missing\n\nFor example:\ntoetag add --bump patch --message \"Fix the crash on empty input.\"\ntoetag add --package core:minor --package cli:patch --message \"Add a cache.\"")

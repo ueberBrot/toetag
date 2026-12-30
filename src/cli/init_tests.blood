@@ -14,7 +14,7 @@ test "the repo on GitHub comes from the address of the remote" {
         "https://me:password@github.com/me/demo", "http://GitHub.com/me/demo", "github.com:me/demo", "org-1@github.com:me/demo.git",
     ] { assert repo_of(url) == .Some("me/demo") }
     for url in [
-        "", "https://gitlab.com/me/demo", "https://github.com.example/me/demo", "https://example.com/github.com/me/demo", "git@github.com-work:me/demo.git", "/srv/github.com/me/demo",
+        "", "https://gitlab.com/me/demo", "https://github.com.example/demo", "https://github.com", "https://example.com/github.com/me/demo", "git@github.com-work:me/demo.git", "/srv/github.com/me/demo",
         "https://github.com/me", "https://github.com/me/demo/x", "https://github.com/me/$(x)", "https://github.com//demo",
     ] { assert repo_of(url) is .None }
 }
@@ -22,4 +22,17 @@ test "the repo on GitHub comes from the address of the remote" {
 test "a workflow uses the action if one of its steps does" {
     for line in ["- uses: ueberBrot/toetag@v1", "      uses: ueberbrot/toetag@0123 # v1", "  - uses: \"ueberBrot/toetag@v1\""] { assert uses_action(line) }
     for line in ["# - uses: ueberBrot/toetag@v1", "- uses: ueberBrot/toetag-other@v1", "- run: uses: ueberBrot/toetag@v1", "- uses: ./"] { assert !uses_action(line) }
+}
+
+test "init says why the action can't make a release yet" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
+        let files = Files {
+            workspace: true, packages: [Source { changelog: .Some("## 0.0.1\n\nx\n"), ..member("a", "0.0.1", "") }, Source { changelog: .Some("## 0.0.2\n\nx\n"), ..member("b", "0.0.2", "") }],
+        }
+        write_demo(files)?
+        let reason = "The action can't make a release yet: the packages have different versions;"
+        assert notes_for(find_repo("/repo")?, plan(files)?)?.any({ note => note.starts_with(reason) })
+        files.changes = [("x.md", change_file("a: patch", "x"))]
+        assert !notes_for(find_repo("/repo")?, plan(files)?)?.any({ note => note.starts_with(reason) })
+    }
 }
