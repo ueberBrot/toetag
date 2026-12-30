@@ -24,6 +24,9 @@ case "$sum" in
 	;;
 esac
 test "${#sum}" -eq 64
+if [ -e "$dest" ]; then
+	echo "$dest already exists. Delete it, or choose another folder." >&2; exit 1
+fi
 mkdir -m 700 "$dest"
 cd "$dest"
 curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error --retry 3 -o "$file" \
