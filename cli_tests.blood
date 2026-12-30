@@ -152,6 +152,9 @@ priv fn verify_tag(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.
     commit(s)?
     assert toetag(s, ["tag"])?
         == "1 toetag: v0.0.1 already exists on another commit; for a new release, run toetag add and toetag version"
+    git_out(s, ["clone", "--quiet", "--depth", "1", "--no-tags", "file://${s.dir}", "../shallow"])?
+    assert toetag_in(s, "../shallow", ["tag"])?
+        == "1 toetag: this clone has only the last commits, so a tag can be missing; run git fetch --unshallow --tags (in GitHub Actions, set fetch-depth: 0)"
     // A change that needs no release does not stop a tag.
     git_out(s, ["tag", "--delete", "v0.0.1"])?
     assert toetag(s, ["add", "--empty"])?.starts_with("0 ")
@@ -341,7 +344,7 @@ priv fn verify_fixed(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     assert toetag(s, ["version"])?.starts_with("0 a 0.1.0-rc.0 -> 0.1.0\nb 0.1.0-rc.0 -> 0.1.0\n")
     commit(s)?
     assert toetag(s, ["tag"])?.starts_with("0 created the tag v0.1.0;")
-    assert toetag(s, ["notes", "v0.1.0"])? == "0 ## a\n\n### Minor Changes\n\n- Add both.\n\n## b\n\n### Minor Changes\n\n- Add both."
+    assert toetag(s, ["notes", "v0.1.0"])? == "0 ## a 0.1.0\n\n### Minor Changes\n\n- Add both.\n\n## b 0.1.0\n\n### Minor Changes\n\n- Add both."
     assert !std.sys.Fs.exists("${s.dir}/$PRE")?
 }
 
@@ -359,6 +362,11 @@ priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, 
     assert toetag(s, ["version"])?.starts_with("0 a 0.0.0 -> 0.0.1\nb 0.1.0 -> 0.1.1\n")
     commit(s)?
     assert toetag(s, ["notes", "b-v0.1.1"])? == "0 ### Patch Changes\n\n- Updated dependencies: `a` 0.0.1"
+    // All tags or none: Git can't create a tag below another one.
+    git_out(s, ["tag", "b-v0.1.1/x"])?
+    assert toetag(s, ["tag"])?.starts_with("1 toetag: git tag failed: ")
+    assert git_out(s, ["tag", "--list", "a-*"])? == ""
+    git_out(s, ["tag", "--delete", "b-v0.1.1/x"])?
     // If somebody stopped it, it creates only the missing tag.
     git_out(s, ["tag", "a-v0.0.1"])?
     assert toetag(s, ["tag"])? == "0 created the tag b-v0.1.1; to release it, run git push origin b-v0.1.1"
@@ -367,6 +375,33 @@ priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, 
     assert toetag(s, ["tag"])? == "0 created the tags a-v0.0.1, b-v0.1.1; to release them, run git push origin a-v0.0.1 b-v0.1.1"
     git_out(s, ["commit", "--quiet", "--allow-empty", "--message", "x"])?
     assert toetag(s, ["tag"])?.starts_with("1 toetag: a-v0.0.1, b-v0.1.1 already exist on another commit;")
+    // With other settings too, a release gets no second tag.
+    put(s, SETTINGS, "{\"ignore\": [\"b\"]}")?
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("1 toetag: a-v0.0.1 already exists on another commit;")
+    assert toetag(s, ["add", "-p", "a", "-b", "patch", "-m", "x"])?.starts_with("0 ")
+    assert toetag(s, ["version"])?.starts_with("0 a 0.0.1 -> 0.0.2\nb 0.1.1, ignored in .toetag/config.json\n")
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("0 created the tag v0.0.2;")
+    put(s, SETTINGS, "{\"fixed\": []}")?
+    commit(s)?
+    assert toetag(s, ["tag"])? == "1 toetag: b-v0.1.1, v0.0.2 already exist on another commit; for a new release, run toetag add and toetag version"
+    // But an old tag of another version of this package is no release of this one.
+    put(s, "lib/a/package.blood", "Package { name: \"a\", version: \"0.0.3\" }\n")?
+    put(s, "lib/a/CHANGELOG.md", "## 0.0.3\n\nx\n")?
+    git_out(s, ["tag", "v0.0.3"])?
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("0 created the tag a-v0.0.3;")
+
+    // The first version of a package is not a release, but the next one is.
+    put(s, "lib/c/package.blood", "Package { name: \"c\" }\n")?
+    commit(s)?
+    let since: Vec<str> = ["status", "--since", "HEAD"]
+    put(s, "lib/c/package.blood", "Package { name: \"c\", version: \"0.0.0\" }\n")?
+    assert toetag(s, since)?.ends_with("toetag add --empty if they need no release")
+    commit(s)?
+    put(s, "lib/c/package.blood", "Package { name: \"c\", version: \"0.0.1\" }\n")?
+    assert toetag(s, since)?.starts_with("0 ")
 }
 
 /// Files that must not be read, written or deleted.

@@ -58,10 +58,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
 }
 
 priv fn refuse(message: str) -> u8 needs { std.sys.Stdio } {
-    // A file name from the repo can hold control characters.
-    std.sys.Stdio.eprintln("toetag: ${message.escape_term_hazards()}")
+    std.sys.Stdio.eprintln("toetag: ${visible(message)}")
     1
 }
+
+/// `line` for a terminal or the log of a workflow. A stranger can write the texts and file names in
+/// a repo, and GitHub Actions takes `##[` anywhere in a line for a command.
+priv fn visible(line: str) -> str { line.escape_term_hazards().replace("##[", "## [") }
 
 /// Runs the command `args` for the package of the folder `start`.
 priv fn run(args: Args, start: str)
@@ -84,7 +87,10 @@ priv fn run(args: Args, start: str)
         .Pre { command: .Enter { name } } => say(enter_pre(repo, name)?)?,
         .Pre { command: .Exit } => say(exit_pre(repo)?)?,
         .Tag => say(create_tags(repo, plan(read_files(repo)?)?)?)?,
-        .Notes { of } => say(notes(repo, of)?)?,
+        .Notes { of } => {
+            let text = notes(repo, of)?
+            say(if std.sys.Stdio.is_tty(1) { std.text.join([line.escape_term_hazards() for line in text.lines()], "\n") } else { text })?
+        },
     }
 }
 
@@ -94,7 +100,7 @@ priv fn add(repo: Repo, start: str, bump: Option<Bump>, message: Option<str>, na
     needs { std.sys.Fs, std.sys.Stdio }
     fails { Error, std.sys.IoError }
 {
-    let packages = parse_packages(Files { workspace: repo.workspace, packages: read_sources(repo)? })?
+    let packages = read_packages(repo)?
     let can_ask = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
     let bumps: Vec<(str, Bump)> = []
     if !empty {
@@ -133,6 +139,9 @@ priv fn choose_packages(packages: Vec<Package>, dir: str, names: Vec<str>, can_a
         if !chosen.contains(i) { chosen.push(i) }
     }
     if chosen.is_empty() { fail Error { message: "no package was named; use one of $known" } }
+    if chosen.any({ i => packages[i].ignored }) && !chosen.all({ i => packages[i].ignored }) {
+        fail Error { message: "$SETTINGS ignores some of these packages; run toetag add once for them, and once for the others" }
+    }
     chosen
 }
 
@@ -159,7 +168,7 @@ priv fn versions_text(plan: Plan) -> str {
     for package in plan.packages {
         let name = package.name
         lines.push(if package.version is .Some(version) {
-            if package.next is .Some(next) { "$name $version -> $next" } else { "$name $version, no change waits for a release" }
+            if package.next is .Some(next) { "$name $version -> $next" } else if package.ignored { "$name $version, ignored in $SETTINGS" } else { "$name $version, no change waits for a release" }
         } else { "$name has no version, so it gets no release" })
     }
     std.text.join(lines, "\n")
@@ -174,7 +183,7 @@ priv fn status_text(plan: Plan) -> str {
         if kinds.is_empty() { kinds.push("empty") }
         for kind in kinds {
             let line = "  $kind  ${change.file}  $text".trim_end()
-            out.push("\n${line.escape_term_hazards()}")
+            out.push("\n${visible(line)}")
         }
     }
     out
@@ -184,7 +193,7 @@ priv fn status_text(plan: Plan) -> str {
 priv fn version_text(plan: Plan) -> str {
     let out = versions_text(plan)
     for edit in plan.edits {
-        out.push("\n  ${if edit.new.is_some() { "changed" } else { "deleted" }} ${edit.path.escape_term_hazards()}")
+        out.push("\n  ${if edit.new.is_some() { "changed" } else { "deleted" }} ${visible(edit.path)}")
     }
     out
 }
@@ -198,7 +207,7 @@ priv fn enter_pre(repo: Repo, name: str) -> str needs { std.sys.Fs } fails { Err
     // Fails if the name is not valid, or if it is lower than the one of a version now.
     for package in plan(files)?.packages {
         let version = package.version.clone() ?? continue
-        if version.is_prerelease() && next_version(version, .Patch, .Some(name.clone()))? <= version {
+        if is_prerelease(package) && next_version(version, .Patch, .Some(name.clone()))? <= version {
             fail Error { message: "${package.name} has $version, and versions with $name would be lower; choose a name that comes later in the alphabet" }
         }
     }
@@ -209,21 +218,24 @@ priv fn enter_pre(repo: Repo, name: str) -> str needs { std.sys.Fs } fails { Err
 }
 
 priv fn exit_pre(repo: Repo) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let source = read_files(repo)?.pre ?? fail Error { message: "there are no pre-releases to end; toetag pre enter starts them" }
+    let files = read_files(repo)?
+    let source = files.pre ?? fail Error { message: "there are no pre-releases to end; toetag pre enter starts them" }
     let pre: Pre = read_json(PRE, source)?
     pre.exit = true
     // Without a pre-release, there is nothing to turn into a stable one.
-    write_file(repo, PRE, if pre.used.is_empty() { .None } else { .Some(render_pre(pre)) }, .None)?
+    let is_done = pre.used.is_empty() && !parse_packages(files)?.any(is_prerelease)
+    write_file(repo, PRE, if is_done { .None } else { .Some(render_pre(pre)) }, .None)?
     "toetag version now makes stable releases; commit $PRE"
 }
 
 /// The changelog sections of a version, a tag or a package. `.None` is the current version.
 priv fn notes(repo: Repo, of: Option<str>) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let packages = parse_packages(Files { workspace: repo.workspace, packages: read_sources(repo)? })?
+    let packages = read_packages(repo)?
     if packages.all({ package => package.files.changelog.is_none() }) {
         fail Error { message: "there is no CHANGELOG.md; toetag version creates it" }
     }
     let sections: Vec<str> = []
+    let is_found = false
     for package in packages {
         let current = package.version.clone() ?? continue
         let wanted = of ?? current.to_str()
@@ -231,10 +243,13 @@ priv fn notes(repo: Repo, of: Option<str>) -> str needs { std.sys.Fs } fails { E
         let version = if wanted == package.name { current.to_str() } else {
             wanted.strip_prefix("${package.name}-v") ?? wanted.strip_prefix("v") ?? wanted
         }
+        if package.ignored && !is_named { continue }
         let text = section_text(package.files.changelog ?? "", version) ?? continue
         if is_named || !repo.workspace { return text }
-        if text != NO_CHANGES { sections.push("## ${package.name}\n\n$text") }
+        is_found = true
+        if text != NO_CHANGES { sections.push("## ${package.name} $version\n\n$text") }
     }
+    if sections.is_empty() && is_found { return NO_CHANGES.clone() }
     if sections.is_empty() { fail Error { message: "CHANGELOG.md has no section for \"${of ?? "the current version"}\"" } }
     std.text.join(sections, "\n\n")
 }

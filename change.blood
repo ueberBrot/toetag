@@ -71,20 +71,19 @@ priv fn parse_bumps(path: str, front: str, example: str) -> Vec<(str, Bump)> fai
     if doc.kind(root) != .Map {
         fail Error { message: "$path must have a line \"$example\": patch between the lines ---, or nothing" }
     }
-    for i in 0..doc.pair_count(root) {
-        let word = text_at(doc, root, 2 * i + 1)
+    // The children are a key, its value, the next key and so on.
+    let next = doc.first_child(root)
+    while next is .Some(key) {
+        let .Some(value) = doc.next_child(root, key) else { break }
+        next = doc.next_child(root, value)
+        // A list or a map has no text.
+        let word = doc.as_str(value) ?? ""
         let bump = try { Bump.parse(word)? } catch {
             _ => fail Error { message: "$path has the bump \"$word\"; use patch, minor or major" },
         }
-        bumps.push((text_at(doc, root, 2 * i), bump))
+        bumps.push((doc.as_str(key) ?? "", bump))
     }
     bumps
-}
-
-/// The text of a key or value, or nothing if it is a list or a map.
-priv fn text_at(doc: yaml.Doc, map: yaml.NodeId, i: u64) -> str {
-    let .Some(id) = doc.at(map, i) else { return "" }
-    doc.as_str(id) ?? ""
 }
 
 /// The content of a change file. `clean` the text first.

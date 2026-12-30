@@ -90,7 +90,7 @@ test "without a release only the empty changes go" {
 
 test "files that disagree fail also without a waiting change" {
     for (broken, want) in [
-        (Files { packages: [Source { readme: .Some("github:me/demo@v0.0.2"), ..demo() }], ..demo_files([]) }, "README.md installs v0.0.2 in line 1, but package.blood has 0.0.1; make them equal"),
+        (Files { packages: [Source { readme: .Some("github:me/demo@v0.0.2"), ..demo() }], ..demo_files([]) }, "README.md installs v0.0.2 in line 1, but the version is 0.0.1; make them equal"),
         (Files { packages: [Source { manifest: "", ..demo() }], ..demo_files([]) }, "package.blood has no name and version; add name: \"my_package\" and version: \"0.0.0\""),
     ] {
         assert plan_error(broken) == want
@@ -279,7 +279,7 @@ test "a release that the checks refuse changes nothing" {
     let bad: Vec<(Files, str)> = [
         (demo_files([("a.md", PATCH), ("b.md", "no")]), ".toetag/b.md does not start with a line ---; add ---, \"demo\": patch and --- above the text"),
         (Files { packages: [Source { changelog: .Some("## 0.0.2"), ..demo() }], ..demo_files([("a.md", PATCH)]) }, "CHANGELOG.md has 0.0.2, but package.blood has 0.0.1; if toetag version was stopped, restore the files with git (CHANGELOG.md has the texts of deleted files that git does not know, and if it is new, delete it last), or else make the versions equal"),
-        (Files { packages: [Source { readme: .Some("github:me/demo@v9.0.0"), ..demo() }], ..demo_files([("a.md", PATCH)]) }, "README.md installs v9.0.0 in line 1, but package.blood has 0.0.1; make them equal"),
+        (Files { packages: [Source { readme: .Some("github:me/demo@v9.0.0"), ..demo() }], ..demo_files([("a.md", PATCH)]) }, "README.md installs v9.0.0 in line 1, but the version is 0.0.1; make them equal"),
         (Files { packages: [Source { manifest: "Package { name: \"demo\", version: \"0.0.1+a\" }", ..demo() }], ..demo_files([("a.md", PATCH)]) }, "package.blood has the version 0.0.1+a; toetag does not support the part from + on"),
     ]
     for (files, want) in bad {
@@ -518,12 +518,78 @@ test "notes in a workspace name the packages" {
         let a = "### Patch Changes\n\n- Fix a.\n"
         let b = "### Patch Changes\n\n- Updated dependencies: `a` 0.0.2\n"
         for (of, want) in [
-            ("", "## a\n\n$a\n## b\n\n$b"), ("v0.0.2", "## a\n\n$a\n## b\n\n$b"), ("a", a), ("b-v0.0.2", b), ("c", "$NO_CHANGES\n"),
+            ("", "## a 0.0.2\n\n$a\n## b 0.0.2\n\n$b"), ("v0.0.2", "## a 0.0.2\n\n$a\n## b 0.0.2\n\n$b"), ("a", a), ("b-v0.0.2", b), ("c", "$NO_CHANGES\n"),
         ] {
             std.sys.Stdio.Capture.clear_stdout()
             assert command(.Notes { of: if of.is_empty() { .None } else { .Some(of.clone()) } }) == "ok"
             assert std.sys.Stdio.Capture.stdout_text()? == want
         }
         assert command(.Notes { of: .Some("b-v0.0.1") }) == "CHANGELOG.md has no section for \"b-v0.0.1\""
+    }
+}
+
+test "ignored packages stand apart in the commands" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+        let files = Files { settings: .Some("{\"ignore\": [\"old\"]}"), pre: .None, ..demo_workspace() }
+        files.packages.push(Source { changelog: .Some("## 0.1.0-dev\n\nOld.\n"), ..member("old", "0.1.0-dev", "") })
+        write_demo(files)?
+        assert command(.Add { bump: .Some(.Patch), message: .Some("x"), package: ["a", "old"], empty: false })
+            == ".toetag/config.json ignores some of these packages; run toetag add once for them, and once for the others"
+        assert command(.Add { bump: .Some(.Patch), message: .Some("x"), package: ["old"], empty: false }) == "ok"
+        // Only the name of the ignored package is after `alpha` in the alphabet.
+        assert enter("alpha") == "ok" && command(.Pre { command: .Exit }) == "ok"
+        assert !std.sys.Fs.exists("/repo/$PRE")?
+        assert command(.Version) == "ok"
+        std.sys.Stdio.Capture.clear_stdout()
+        assert command(.Notes { of: .None }) == "ok"
+        assert !std.sys.Stdio.Capture.stdout_text()?.contains("Old.")
+        std.sys.Stdio.Capture.clear_stdout()
+        assert command(.Notes { of: .Some("old") }) == "ok" && std.sys.Stdio.Capture.stdout_text()? == "Old.\n"
+    }
+}
+
+test "the end of the pre-releases counts for a version that was written by hand" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+        write_demo(Files { packages: [Source { manifest: "Package { name: \"demo\", version: \"0.1.0-rc.3\" }" }] })?
+        assert enter("rc") == "ok" && command(.Pre { command: .Exit }) == "ok" && command(.Version) == "ok"
+        assert std.sys.Fs.read_text("/repo/package.blood")?.contains("\"0.1.0\"")
+        assert !std.sys.Fs.exists("/repo/$PRE")?
+        // All packages say only that they have no changes.
+        std.sys.Stdio.Capture.clear_stdout()
+        assert command(.Notes { of: .None }) == "ok" && std.sys.Stdio.Capture.stdout_text()? == "$NO_CHANGES\n"
+    }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+        let files = demo_workspace()
+        for package in 0..2 { files.packages[package].changelog = .Some("## 0.0.1\n\n$NO_CHANGES\n") }
+        write_demo(files)?
+        assert command(.Notes { of: .Some("v0.0.1") }) == "ok" && std.sys.Stdio.Capture.stdout_text()? == "$NO_CHANGES\n"
+    }
+}
+
+test "text from strangers can't control a terminal or a workflow" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+        write_demo(demo_files([("a.md", "---\ndemo: patch\n---\n\u{1b}[31mred ##[error]x\n\n\tcode\n")]))?
+        assert command(.Status { since: .None }) == "ok"
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("  a.md  \\x1b[31mred ## [error]x\n")
+        assert command(.Version) == "ok"
+        for is_tty in [true, false] {
+            std.sys.Stdio.Capture.set_tty(is_tty)
+            std.sys.Stdio.Capture.clear_stdout()
+            assert command(.Notes { of: .None }) == "ok"
+            let text = std.sys.Stdio.Capture.stdout_text()?
+            assert text.contains("\u{1b}") != is_tty && text.split("\n").len() == 6
+        }
+    }
+}
+
+test "a release deletes what a stopped one left" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test } {
+        write_demo(demo_files([("a.md", PATCH)]))?
+        for name in [".CHANGELOG.md.blood-tmp-1-2", ".package.blood.blood-tmp-1", ".other.blood-tmp-1", ".README.md"] { std.sys.write_text("/repo/$name", "")? }
+        assert command(.Status { since: .None }) == "ok" && std.sys.Fs.exists("/repo/.CHANGELOG.md.blood-tmp-1-2")?
+        assert command(.Version) == "ok"
+        let names = [entry.name.clone() for entry in std.sys.Fs.list("/repo")? if entry.name.starts_with(".") && entry.kind == .File]
+        names.sort()
+        assert names == [".README.md", ".other.blood-tmp-1"]
     }
 }

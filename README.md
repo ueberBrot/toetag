@@ -76,7 +76,7 @@ $ toetag pre enter rc
 toetag version now makes pre-releases such as 1.2.3-rc.0; commit .toetag/pre.json
 ```
 
-Then go on as before. Each `toetag version` makes the next pre-release: `0.1.0-rc.0`, `0.1.0-rc.1` and so on. The change files stay, because the stable release needs them too. If all is well, run `toetag pre exit` and `toetag version` for the stable `0.1.0`. Its changelog section has all changes since the last stable release.
+Then go on as before. Each `toetag version` makes the next pre-release: `0.1.0-rc.0`, `0.1.0-rc.1` and so on. The version in the install lines of your README changes too. The change files stay, because the stable release needs them. If all is well, run `toetag pre exit` and `toetag version` for the stable `0.1.0`. Its changelog section has all changes since the last stable release.
 
 You can change the name with another `toetag pre enter`, but only to one that comes later in the alphabet. Otherwise, the new version would be lower.
 
@@ -105,7 +105,7 @@ All packages have the same version and get one tag `v<version>`. Users install a
 blood pkg add github:<owner>/<repo>@v<version> --path <folder>
 ```
 
-`toetag version` keeps such lines in the README files of the workspace and of the packages up to date.
+`toetag version` keeps such lines up to date in the README files of the workspace and of the packages. Lines of other repos stay.
 
 ### Settings
 
@@ -123,9 +123,9 @@ If the packages need different versions, create `.toetag/config.json`:
 - `linked`: groups of packages that get the same version if they change in the same release.
 - `ignore`: packages that get no release. Their change files wait.
 
-All other packages have their own version, so `{"fixed": []}` makes all of them independent. A package that uses a changed one gets at least a patch, also through other packages. `test_deps` do not count.
+With only `ignore`, the other packages still share one version and the tag `v<version>`. With `fixed` or `linked`, each tag is `<package>-v<version>`, and packages without a group have their own version. So `{"fixed": []}` makes all of them independent. A package that uses a changed one gets at least a patch, also through other packages. `test_deps` do not count.
 
-The tags are then `<package>-v<version>`. This has a limit in Blood: if two packages of the repo use a third one, a project can install both only from the same commit. Users then take one tag for both:
+Own versions have a limit in Blood: if two packages of the repo use a third one, a project can install both only from the same commit. Users then take one tag for both:
 
 ```sh
 blood pkg add github:<owner>/<repo>@cli-v0.3.0 --path cli
@@ -158,11 +158,11 @@ Uses the biggest bump of all change files. A minor bump turns `0.0.1` into `0.1.
 - `README.md`, only the version in install lines such as `github:<owner>/<package>@v<version>`
 - `CHANGELOG.md`, with a new section at the top
 
-In a workspace, it does this for each package that gets a new version. It also deletes the change files. If something is wrong, it changes nothing. If you stop it halfway, the next run tells you to restore the files with Git. `CHANGELOG.md` then still has the texts of change files that you did not commit. If `CHANGELOG.md` is new, delete it last.
+In a workspace, it does this for each package that gets a new version. It also deletes the change files. If something is wrong, it changes nothing. If you stop it halfway, the next run tells you to restore the files with Git. `CHANGELOG.md` then still has the texts of change files that you did not commit. If `CHANGELOG.md` is new, delete it last. The next `toetag version` deletes temporary files such as `.CHANGELOG.md.blood-tmp-…`.
 
 ### `toetag tag`
 
-Creates the tag `v<version>` on the current commit, or does nothing if it is already there. With independent versions, it creates the missing tags of all packages. It refuses if changes in `.toetag/` still wait for a release, if some files are not committed, if the tag exists on another commit, or if the changelog has no section for the version.
+Creates the tag `v<version>` on the current commit, or does nothing if it is already there. With independent versions, it creates the missing tags of all packages. It refuses if changes in `.toetag/` still wait for a release, if some files are not committed, if the tag exists on another commit, or if the changelog has no section for the version. In a clone with only the last commits, fetch all of them first.
 
 ### `toetag notes [VERSION]`
 
@@ -194,7 +194,9 @@ Use the changelog as the text of a GitHub release, in a workflow that runs when 
 ```yaml
 - uses: actions/checkout@v7
 - run: toetag notes "$GITHUB_REF_NAME" > notes.md
-- run: gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file notes.md
+- run: |
+    case $GITHUB_REF_NAME in *-v*-* | v*-*) set -- --prerelease ;; esac
+    gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file notes.md "$@"
   env:
     GH_TOKEN: ${{ github.token }}
 ```

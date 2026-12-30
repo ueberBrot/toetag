@@ -1,8 +1,12 @@
 /// Finds and changes the versions in the install lines of a `README.md`.
 namespace toetag
 
-/// A part of an install line: `github:<owner>/<repo>@<tag>`, or with ` --path <folder>` behind it.
+/// A part of an install line: `github:<owner>/<repo>@<tag>`, with options before or behind it.
 priv struct Install {
+    /// The owner and the name of the repo.
+    repo: str
+    /// Whether the repo has the name of the package. If not, it can be another repo.
+    is_own: bool
     /// The index of the package.
     package: u64
     version: str
@@ -10,31 +14,60 @@ priv struct Install {
     at: u64
 }
 
+/// The version in the tag for a package, now and after the release.
+priv struct Versions { now: str, next: str }
+
+/// The versions in the tags of `packages`. One tag for all packages is also for the ones that get no
+/// release.
+priv fn tag_versions(packages: Vec<Package>, one_tag: bool) -> Vec<Option<Versions>> {
+    let own = [if has_releases(package) { versions_of(package.version, package.next) } else { Option<Versions>.None } for package in packages]
+    let now: Option<semver.Version> = .None
+    let next: Option<semver.Version> = .None
+    for package in packages {
+        if !has_releases(package) { continue }
+        now = std.num.max(now, package.version.clone())
+        next = std.num.max(next, package.next.clone())
+    }
+    let shared = if one_tag { versions_of(now, next) } else { Option<Versions>.None }
+    [if versions is .Some { versions.clone() } else { shared.clone() } for versions in own]
+}
+
+priv fn versions_of(version: Option<semver.Version>, next: Option<semver.Version>) -> Option<Versions> {
+    let now = version ?? return .None
+    .Some(Versions { now: now.to_str(), next: (next ?? now).to_str() })
+}
+
 /// The install lines of `packages` in `source`. A tag is `v<version>` if `one_tag`, or else
-/// `<package>-v<version>`.
-priv fn find_installs(source: str, packages: Vec<Package>, one_tag: bool) -> Vec<Install> {
+/// `<package>-v<version>`. `prefix` is the folder of the workspace in the Git repo.
+priv fn find_installs(source: str, packages: Vec<Package>, prefix: str, one_tag: bool) -> Vec<Install> {
+    let folders = [std.path.normalize("/$prefix/${package.dir}") for package in packages]
     let found: Vec<Install> = []
-    let from: u64 = 0
-    while (try source.find_from("github:", from)).ok() is .Some(at) {
+    // Where the command of a line starts.
+    let start: u64 = 0
+    while (try source.find_from("github:", start)).ok() is .Some(at) {
         let owner = at + "github:".len()
-        from = owner
+        let before = command_start(source, start, at)
+        // Then `before` has the options of the command in front of this one.
+        let options = if start > 0 && before == start { "" } else { source[before..at].clone() }
+        start = owner
         let slash = source.skip_bytes(owner, { b => is_name_byte(b) && b != '.' })
         let sign = if slash > owner && source[slash..].starts_with("/") { source.skip_bytes(slash + 1, is_name_byte) } else { continue }
         if !source[sign..].starts_with("@") { continue }
         let end = source.skip_bytes(sign + 1, { b => is_name_byte(b) || b == '+' })
         // A period can end the sentence.
         let tag: view str = source[sign + 1..source.rskip_bytes(end, { b => b == '.' })]
-        let folder: Option<str> = .None
-        if source[end..].starts_with(" --path ") {
-            let start = end + " --path ".len()
-            folder = .Some(source[start..source.skip_bytes(start, { b => is_name_byte(b) || b == '/' })].clone())
-        }
+        options.push(" ${source[end..command_end(source, end)]}")
+
+        let folder = option(options, "--path")
+        let name = option(options, "--name") ?? source[slash + 1..sign].clone()
         for i in 0..packages.len() {
             let prefix = if one_tag { "v" } else { "${packages[i].name}-v" }
             let version = tag.strip_prefix(prefix) ?? continue
-            let is_package = !one_tag || if folder is .Some(name) { name == packages[i].dir } else { source[slash + 1..sign] == packages[i].name }
+            // The tag of one package can install another one from the same commit.
+            let is_package = !one_tag || if folder is .Some(path) { std.path.normalize("/$path") == folders[i] } else { folders[i] == "/" && name == packages[i].name }
             if is_package && (try semver.Version.parse(version)).is_ok() {
-                found.push(Install { package: i, version, at: sign + 1 + prefix.len() })
+                let is_own = one_tag && folder.is_none()
+                found.push(Install { repo: source[owner..sign].clone(), is_own, package: i, version, at: sign + 1 + prefix.len() })
             }
         }
     }
@@ -43,31 +76,95 @@ priv fn find_installs(source: str, packages: Vec<Package>, one_tag: bool) -> Vec
 
 priv fn is_name_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' }
 
-/// The text of the file `path` with the next version in the install lines.
+/// Whether a command ends at `b`, in Markdown or in a shell.
+priv fn is_end(b: u8) -> bool { b == '\n' || b == '`' || b == ';' || b == '&' || b == '|' || b == '<' }
+
+/// Where the command that has `source[at]` starts, but not before `from`.
+priv fn command_start(source: str, from: u64, at: u64) -> u64 {
+    let start = at
+    while start > from && (!is_end(source.byte(start - 1)) || is_continued(source, start - 1)) { start -= 1 }
+    start
+}
+
+/// Where the command that has `source[from]` ends, or the next `github:` starts.
+priv fn command_end(source: str, from: u64) -> u64 {
+    let last = (try source.find_from("github:", from)).ok() ?? source.len()
+    let end = from
+    while end < last && (!is_end(source.byte(end)) || is_continued(source, end)) { end += 1 }
+    end
+}
+
+/// Whether the line that ends at `at` goes on in the next one.
+priv fn is_continued(source: str, at: u64) -> bool {
+    source.byte(at) == '\n' && (source[..at].ends_with("\\") || source[..at].ends_with("\\\r"))
+}
+
+/// The value of the option `name` in a command, such as `--path lib` or `--path=lib`.
+priv fn option(command: str, name: str) -> Option<str> {
+    let words = command.split_whitespace()
+    for i in 0..words.len() {
+        let value = if words[i] == name && i + 1 < words.len() { words[i + 1].clone() } else { words[i].strip_prefix("$name=") ?? continue }
+        // Quotes, and the end of a sentence. The folder `.` is the same as nothing.
+        let from = value.skip_bytes(0, { b => b == '"' || b == '\'' })
+        return .Some(value[from..std.num.max(from, value.rskip_bytes(value.len(), { b => b == '"' || b == '\'' || b == '.' || b == ',' || b == ')' || b == ':' }))].clone())
+    }
+    .None
+}
+
+/// The repo of the lines that can be from another repo: the one that most of the lines with a
+/// current version have.
+priv fn own_repo(installs: Vec<Install>, versions: Vec<Option<Versions>>) -> str {
+    let repos = [i.repo.clone() for i in installs if !i.is_own && versions[i.package] is .Some(v) && v.now == i.version]
+    repos.sort()
+    let own = ""
+    let most: u64 = 0
+    let from: u64 = 0
+    for i in 0..repos.len() {
+        if repos[i] != repos[from] { from = i }
+        if i + 1 - from > most {
+            own = repos[i].clone()
+            most = i + 1 - from
+        }
+    }
+    own
+}
+
+/// The text of the file `path` with the next versions in the lines `installs`.
 ///
 /// Lines with another version than the current one stay. But if all lines of a package have another
 /// version, one was forgotten, and this fails.
-priv fn set_installs(path: str, source: str, packages: Vec<Package>, one_tag: bool) -> str fails { Error } {
-    let installs = find_installs(source, packages, one_tag)
+priv fn set_installs(path: str, source: str, installs: Vec<Install>, versions: Vec<Option<Versions>>) -> str fails { Error } {
     // Whether a line of the package has the current version.
-    let known = [false for _ in packages]
-    for install in installs {
-        if packages[install.package].version is .Some(version) && version.to_str() == install.version { known[install.package] = true }
-    }
+    let known = [false for _ in versions]
+    for install in installs { if versions[install.package] is .Some(v) && v.now == install.version { known[install.package] = true } }
     let out = ""
     let copied: u64 = 0
     for install in installs {
-        let package = packages[install.package]
-        let current = if package.version is .Some(version) { version.to_str() } else { continue }
-        if install.version == current {
+        let .Some(version) = versions[install.package].clone() else { continue }
+        if install.version == version.now {
             out.push(source[copied..install.at])
-            out.push(if package.next is .Some(next) { next.to_str() } else { current })
-            copied = install.at + current.len()
+            out.push(version.next)
+            copied = install.at + version.now.len()
         } else if !known[install.package] {
             let line = source[..install.at].count("\n") + 1
-            fail Error { message: "$path installs v${install.version} in line $line, but ${file_of(package.dir, "package.blood")} has $current; make them equal" }
+            fail Error { message: "$path installs v${install.version} in line $line, but the version is ${version.now}; make them equal" }
         }
     }
     out.push(source[copied..])
     out
+}
+
+/// The texts `readmes` with the next versions of `packages` in their install lines.
+priv fn update_readmes(readmes: Vec<(str, str)>, packages: Vec<Package>, prefix: str, one_tag: bool) -> Vec<str> fails { Error } {
+    let versions = tag_versions(packages, one_tag)
+    let found = [find_installs(text, packages, prefix, one_tag) for (_, text) in readmes]
+    let all: Vec<Install> = []
+    for installs in found { all.append_cloned(installs) }
+    let own = own_repo(all, versions)
+    let texts: Vec<str> = []
+    for i in 0..readmes.len() {
+        let installs = [install.clone() for install in found[i] if install.is_own || install.repo == own]
+        texts.push(set_installs(readmes[i].0, readmes[i].1, installs, versions)?)
+    }
+    texts
 }

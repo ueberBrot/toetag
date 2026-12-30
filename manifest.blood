@@ -19,9 +19,14 @@ priv struct Package {
     at: u64
     deps: Vec<Dep>
     files: Source
+    /// Whether the settings say that the package gets no release.
+    ignored: bool = false
     /// The version after the release, if the package gets one.
     next: Option<semver.Version> = .None
 }
+
+/// Whether `toetag version` can give the package a new version.
+priv fn has_releases(package: Package) -> bool { package.version.is_some() && !package.ignored }
 
 /// A use of a package that can be in the same workspace.
 @derive(Eq, Show)
@@ -48,8 +53,9 @@ priv fn parse_package(source: Source) -> Package fails { Error } {
     let missing = Error { message: "$path has no name and version; add name: \"my_package\" and version: \"0.0.0\"" }
     let block = find_block(tokens, "Package") ?? fail missing
     let name = plain_string(tokens, block.field("name") ?? fail missing.clone()) ?? fail missing.clone()
-    if name.is_empty() || name.skip_bytes(0, is_name_byte) < name.len() {
-        fail Error { message: "$path has the name \"$name\"; use only a-z, A-Z, 0-9, _, - and ." }
+    // The rule of Blood. The name of a tag starts with it, so it must not look like an option of Git.
+    if name.skip_bytes(0, is_name_byte) < name.len() || !name.split(".").all({ part => !part.is_empty() && (part.byte(0) == '_' || std.text.is_ascii_alpha(part.byte(0))) }) {
+        fail Error { message: "$path has the name \"$name\"; use only a-z, A-Z, 0-9, _, - and ., with a letter or _ at the start and after each ." }
     }
     let deps = if block.field("deps") is .Some(start) { read_deps(tokens, start) } else { [] }
     let package = Package { dir: source.dir.clone(), name, version: .None, at: 0, deps, files: source.clone() }
