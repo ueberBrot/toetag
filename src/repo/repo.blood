@@ -163,15 +163,23 @@ priv fn is_changelog(path: str) -> bool { path.ends_with("CHANGELOG.md") && !pat
 
 /// Deletes the temporary files of a release that was stopped. `git add --all` would take them.
 priv fn remove_leftovers(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let dirs = [std.path.parent(std.path.join(repo.dir, edit.path)) ?? repo.dir.clone() for edit in edits]
+    let paths = [std.path.join(repo.dir, edit.path) for edit in edits]
+    let dirs = [std.path.parent(path) ?? continue for path in paths]
     dirs.sort()
     dirs.dedup()
-    // Such as `.a.md` for `.a.md.blood-tmp-1-2`.
-    let names = [".${std.path.file_name(edit.path) ?? continue}" for edit in edits]
     for dir in dirs {
         for entry in std.sys.Fs.list(dir)? {
+            // Such as `.a.md.blood-tmp-1-2` for `a.md`, with the process and a number.
             let parts = entry.name.split(".blood-tmp-")
-            if entry.kind == .File && parts.len() == 2 && names.contains(parts[0]) { std.sys.Fs.remove(std.path.join(dir, entry.name))? }
+            let numbers = parts[parts.len() - 1].split("-")
+            if entry.kind != .File || parts.len() == 1 || numbers.len() != 2 { continue }
+            let process = (try numbers[0].parse_u64()).ok() ?? continue
+            let number = (try numbers[1].parse_u64()).ok() ?? continue
+            let path = std.path.join(dir, entry.name)
+            let is_ours = paths.any({ edited =>
+                path == std.os.temp_name_in(.Posix, std.path.parent(edited) ?? "", std.path.file_name(edited) ?? "", process.to_i32(), number)
+            })
+            if is_ours { std.sys.Fs.remove(path)? }
         }
     }
 }

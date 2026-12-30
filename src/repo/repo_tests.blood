@@ -273,13 +273,17 @@ test "a release that the checks refuse changes nothing" {
 test "a release deletes what a stopped one left" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([("a.md", PATCH)]))?
-        for name in [".CHANGELOG.md.blood-tmp-1-2", ".package.blood.blood-tmp-1", ".other.blood-tmp-1", ".README.md", ".README.md.blood-tmp-2", ".toetag/.a.md.blood-tmp-1-2"] { std.sys.write_text("/repo/$name", "")? }
-        std.sys.Fs.make_dir_all("/repo/.README.md.blood-tmp-1")?
+        for name in [".CHANGELOG.md.blood-tmp-1-2", ".package.blood.blood-tmp-3-0", ".other.blood-tmp-1-2", ".README.md", ".README.md.blood-tmp-notes", ".README.md.blood-tmp-1", ".README.md.blood-tmp-1-2-3", ".README.md.blood-tmp-01-2", ".README.md.blood-tmp-a-2", ".a.md.blood-tmp-1-2", ".toetag/.a.md.blood-tmp-1-2"] { std.sys.write_text("/repo/$name", "")? }
+        std.sys.Fs.make_dir_all("/repo/.README.md.blood-tmp-1-2")?
         assert command(.Status(StatusArgs {})) == "ok" && std.sys.Fs.exists("/repo/.CHANGELOG.md.blood-tmp-1-2")?
         assert command(.Version(VersionArgs {})) == "ok"
         let names = [entry.name.clone() for entry in std.sys.Fs.list("/repo")? if entry.name.starts_with(".") && entry.kind == .File]
         names.sort()
-        assert names == [".README.md", ".other.blood-tmp-1"]
-        assert std.sys.Fs.exists("/repo/.README.md.blood-tmp-1")? && std.sys.Fs.list("/repo/.toetag")?.is_empty()
+        // All others can be files of the user.
+        assert names == [
+            ".README.md", ".README.md.blood-tmp-01-2", ".README.md.blood-tmp-1", ".README.md.blood-tmp-1-2-3", ".README.md.blood-tmp-a-2", ".README.md.blood-tmp-notes", ".a.md.blood-tmp-1-2",
+            ".other.blood-tmp-1-2",
+        ]
+        assert std.sys.Fs.exists("/repo/.README.md.blood-tmp-1-2")? && std.sys.Fs.list("/repo/.toetag")?.is_empty()
     }
 }
