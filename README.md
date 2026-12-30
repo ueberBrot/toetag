@@ -165,7 +165,7 @@ jobs:
 toetag pre enter rc
 ```
 
-From now on, each `toetag version` makes the next pre-release: `0.1.0-rc.0`, `0.1.0-rc.1` and so on. The change files stay until the stable release, except the empty ones. For that one, run `toetag pre exit`, and then `toetag version`. Its changelog has all changes since the last stable release.
+From now on, `toetag version` makes pre-releases: `0.1.0-rc.0`, `0.1.0-rc.1` and so on. Each one needs a new change. The change files stay until the stable release, except the empty ones. For that one, run `toetag pre exit`, and then `toetag version`. Its changelog has all changes since the last stable release.
 
 ## Workspaces
 

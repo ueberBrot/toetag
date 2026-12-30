@@ -277,9 +277,11 @@ echo '# Pull requests'
 start one_package
 repo symbolic-ref HEAD refs/heads/work
 (cd "$temp/work" && git checkout --quiet -b work && echo x >x && push x)
+# This tag has the changes already.
+repo tag origin/main work
 run pull_request INPUT_TOKEN=
 check 'a change without a change file fails' "$code" 1
-has 'and says what to do' "$log" 'run toetag add'
+has 'and says what to do' "$log" 'changes since origin/main, but no new file in .toetag/; run toetag add'
 run pull_request INPUT_TOKEN= 'PULL_REQUEST_AUTHOR=dependabot[bot]'
 check 'Dependabot needs none' "$code" 0
 (cd "$temp/work" && change a demo patch x && push x)
@@ -384,6 +386,10 @@ own=$(state '.pulls[0].title' | sed 's/^Release v//')
 check 'the version script changes the program too' "$code $(repo diff --name-status main toetag/release-main | tr '\t\n' '  ')" \
 	'0 D .toetag/a.md A CHANGELOG.md M package.blood M src/cli/args.blood '
 has 'to the same version' "$(repo show toetag/release-main:src/cli/args.blood)" "version: \"toetag $own\""
+
+code=0
+log=$(cd "$temp/work" && : >package.blood && .github/set-version.sh 2>&1) || code=$?
+stops 'the script needs a version' 'package.blood has no version'
 
 echo '# The program'
 version=$("$real" --version)

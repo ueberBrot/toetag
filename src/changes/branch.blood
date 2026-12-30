@@ -35,7 +35,7 @@ priv fn check_since(repo: Repo, packages: Vec<Package>, since: str)
     }
     if !outside { return }
     fail Error {
-        message: "this branch has changes since $since, but no new file in .toetag/; run toetag add, or toetag add --empty if they need no release"
+        message: "this branch has changes since ${since.strip_prefix("refs/remotes/") ?? since}, but no new file in .toetag/; run toetag add, or toetag add --empty if they need no release"
     }
 }
 

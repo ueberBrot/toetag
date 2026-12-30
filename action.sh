@@ -209,7 +209,8 @@ check_pull_request() {
 		say 'a pull request of Dependabot needs no change file'
 		return
 	fi
-	"$program" status --since "origin/$GITHUB_BASE_REF"
+	# With only `origin/`, a tag of that name would win.
+	"$program" status --since "refs/remotes/origin/$GITHUB_BASE_REF"
 }
 
 release() {
