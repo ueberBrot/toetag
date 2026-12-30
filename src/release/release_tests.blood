@@ -38,4 +38,7 @@ test "files that disagree fail also without a waiting change" {
 test "a version that is too big says so" {
     let files = Files { packages: [Source { manifest: "Package { name: \"demo\", version: \"0.0.${std.u64.MAX}\" }" }], changes: [("a.md", PATCH)] }
     assert plan_error(files) == "the version 0.0.18446744073709551615 is too big to raise; set a smaller one in package.blood"
+    let last = "1.0.0-rc.${std.u64.MAX}"
+    files = Files { packages: [Source { manifest: "Package { name: \"demo\", version: \"$last\" }" }], pre: .Some("{\"tag\":\"rc\"}"), ..files }
+    assert plan_error(files).starts_with("the next version $last is not higher than $last;")
 }

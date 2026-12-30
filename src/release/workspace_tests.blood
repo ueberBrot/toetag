@@ -2,10 +2,10 @@
 namespace toetag
 
 priv fn versions(files: Files) -> str {
-    try { versions_text(plan(files)?).replace(", no change waits for a release", "") } catch { e => e.message }
+    try { std.text.join([package_line(package, Look {}) for package in package_states(plan(files)?)], "\n").replace(", no change waits for a release", "") } catch { e => e.message }
 }
 
-/// `files` after `edits`.
+/// The files after these edits, without the READMEs: no workspace of these tests has one.
 priv fn applied(files: Files, edits: Vec<Edit>) -> Files {
     let out = files.clone()
     for edit in edits {
@@ -44,14 +44,21 @@ test "all packages of a workspace have the same version" {
 test "independent packages get a release if a package behind them changes" {
     let packages: Vec<Source> = [
         member("base", "0.0.1", ""), member("glue", "", "base"), member("lib", "1.0.0", "glue"), member("app", "2.0.0", "lib other"),
-        member("other", "0.1.0", ""), member("alone", "0.1.0", ""),
+        member("other", "0.1.0", ""), member("alone", "0.1.0", ""), member("both", "0.1.0", "glue base"),
     ]
     let files = Files { workspace: true, packages, settings: .Some(INDEPENDENT), changes: [("x.md", change_file("base: major", "New."))] }
-    assert versions(files) == "base 0.0.1 -> 1.0.0\nglue has no version, so it gets no release\nlib 1.0.0 -> 1.0.1\napp 2.0.0 -> 2.0.1\nother 0.1.0\nalone 0.1.0"
+    assert versions(files) == "base 0.0.1 -> 1.0.0\nglue has no version, so it gets no release\nlib 1.0.0 -> 1.0.1\napp 2.0.0 -> 2.0.1\nother 0.1.0\nalone 0.1.0\nboth 0.1.0 -> 0.1.1"
     let plan = plan(files)?
     assert !plan.one_tag
     assert plan.edits[1].new == .Some("# lib\n\n## 1.0.1\n\n### Patch Changes\n\n- Updated dependencies: `base` 1.0.0\n")
     assert plan.edits[2].new == .Some("# app\n\n## 2.0.1\n\n### Patch Changes\n\n- Updated dependencies: `lib` 1.0.1\n")
+    assert plan.edits[3].new == .Some("# both\n\n## 0.1.1\n\n### Patch Changes\n\n- Updated dependencies: `base` 1.0.0\n")
+}
+
+test "a release raises the README of each package" {
+    let packages: Vec<Source> = [member("a", "0.0.1", ""), Source { readme: .Some("github:me/repo@v0.0.1 --path ws/pkg/b"), ..member("b", "0.0.1", "") }]
+    let plan = plan(Files { workspace: true, folder: "ws", packages, changes: [("x.md", change_file("b: patch", "x"))] })?
+    assert plan.edits.any({ edit => edit.path == "pkg/b/README.md" && edit.new == .Some("github:me/repo@v0.0.2 --path ws/pkg/b") })
 }
 
 test "groups share a version" {
@@ -103,6 +110,8 @@ test "wrong settings and names say what to do" {
     lost.changes.push(("b.md", EMPTY))
     assert versions(lost) == "demo 0.0.1"
     assert versions(Files { pre: .Some("{}"), ..demo_files([]) }).starts_with(".toetag/pre.json is not valid: ")
+    let typo = versions(Files { pre: .Some("{\"tag\":\"rc\",\"extit\":true}"), ..demo_files([]) })
+    assert typo.starts_with(".toetag/pre.json is not valid: ") && typo.contains("`extit`") && typo.ends_with("; correct it")
     let lower = Files { workspace: true, packages: [member("a", "1.0.0-rc.0", "")], pre: .Some("{\"tag\":\"beta\"}"), changes: [("x.md", change_file("a: patch", "x"))] }
     assert versions(lower) == "the next version 1.0.0-beta.0 is not higher than 1.0.0-rc.0; choose a name that comes later in the alphabet for toetag pre enter"
 }
@@ -129,9 +138,9 @@ priv fn draw_workspace(mut t: std.Tape) -> Files {
     let usable = [names[i].clone() for i in 0..names.len() if packages[i].manifest.contains("version")]
     let groups: Vec<Vec<str>> = [[], [], []]
     for name in usable { if t.bool() { groups[t.pick(3)].push(name.clone()) } }
-    // Not all packages can be ignored in the default settings.
     let settings: Option<str> = [Option<str>.None, .Some(INDEPENDENT),
-        .Some("{\"fixed\": [${std.json.encode(groups[0])}], \"linked\": [${std.json.encode(groups[1])}], \"ignore\": ${std.json.encode(groups[2])}}")][t.pick(3)].clone()
+        .Some("{\"fixed\": [${std.json.encode(groups[0])}], \"linked\": [${std.json.encode(groups[1])}], \"ignore\": ${std.json.encode(groups[2])}}"),
+        .Some("{\"ignore\": ${std.json.encode(groups[2])}}"), .Some("{\"linked\": [${std.json.encode(groups[1])}], \"ignore\": ${std.json.encode(groups[2])}}")][t.pick(5)].clone()
     let ignored: Vec<str> = if settings is .Some(s) && s.contains("ignore") { groups[2].clone() } else { [] }
     Files { workspace: true, packages, settings, changes: draw_changes(mut t, "a", usable, ignored) }
 }
@@ -167,10 +176,11 @@ test "each release is higher, and no package behind it is left out" {
         }
         let groups: Vec<Vec<str>> = settings.fixed ?? if settings.linked.is_empty() { [[package.name.clone() for package in packages if package.version.is_some() && !settings.ignore.contains(package.name)]] } else { [] }
         for group in groups {
-            for name in group { if index_of(packages, name) is .Some(i) && index_of(packages, group[0]) is .Some(first) && packages[i].next != packages[first].next { return false } }
+            let got = [packages[index_of(packages, name) ?? return false].next.clone() for name in group]
+            if got.any({ next => next != got[0] }) { return false }
         }
         for group in settings.linked {
-            let got = [packages[index_of(packages, name) ?? 0].next.clone() for name in group].filter { next => next.is_some() }
+            let got = [packages[index_of(packages, name) ?? return false].next.clone() for name in group].filter { next => next.is_some() }
             if got.any({ next => next != got[0] }) { return false }
         }
         // The versions come last, so that a release that stops is found.
@@ -192,7 +202,8 @@ test "the order of the change files and of the packages does not matter" {
         let other = files.clone()
         for i in 0..other.packages.len() { other.packages.swap(i, t.pick(other.packages.len())) }
         for i in 0..other.changes.len() { other.changes.swap(i, t.pick(other.changes.len())) }
-        nexts(files) == nexts(other) && !nexts(files).is_empty()
+        let want = nexts(files)
+        !want.is_empty() && nexts(other) == want
     }
 }
 
@@ -215,9 +226,10 @@ test "pre-releases end in the same release as all changes at once" {
                 }
                 files = applied(files, step.edits)
                 // The same changes do not wait any more, and give no second pre-release.
-                if !plan(files)?.edits.is_empty() || !plan(files)?.changes.is_empty() { return false }
+                let again = plan(files)?
+                if !again.edits.is_empty() || !again.changes.is_empty() { return false }
             }
-            files.pre = .Some((files.pre ?? "").replace("\"exit\":false", "\"exit\":true").replace("{\"tag\":\"rc\"}", "{\"tag\":\"rc\",\"exit\":true}"))
+            files.pre = .Some(ended(files.pre ?? "")?)
             let stable = applied(files, plan(files)?.edits)
             let want = plan(once)?
             let direct = applied(once, want.edits)
@@ -256,12 +268,16 @@ test "the form of the tags follows only the settings" {
         assert plan(Files { workspace: true, packages: packages.clone(), settings: .Some(settings.clone()) })?.one_tag == one_tag
         assert plan(Files { workspace: true, packages: [packages[0].clone()], settings: .Some(settings.replace("\"b\"", "").replace(", ]", "]")) })?.one_tag == one_tag
     }
+    assert plan(Files { settings: .Some(INDEPENDENT), ..demo_files([]) })?.one_tag
 }
 
-test "the end of the pre-releases does not touch ignored packages" {
+test "the end of the pre-releases raises only what it must" {
     let packages: Vec<Source> = [member("a", "1.0.0-rc.0", ""), member("b", "0.1.0-dev", ""), member("c", "1.0.0", "b")]
     let files = Files { workspace: true, packages, settings: .Some("{\"fixed\": [], \"ignore\": [\"b\"]}"), pre: .Some("{\"tag\":\"rc\",\"exit\":true}") }
     assert versions(files) == "a 1.0.0-rc.0 -> 1.0.0\nb 0.1.0-dev, ignored in .toetag/config.json\nc 1.0.0"
+    let demo = Files { packages: [Source { manifest: "Package { name: \"demo\", version: \"1.0.1-rc.0\" }" }] }
+    assert versions(demo) == "demo 1.0.1-rc.0"
+    assert versions(Files { pre: files.pre.clone(), changes: [("a.md", MINOR)], ..demo }) == "demo 1.0.1-rc.0 -> 1.1.0"
 }
 
 test "big files from strangers do not take long" {

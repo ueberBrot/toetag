@@ -14,7 +14,7 @@ priv struct Settings {
 }
 
 /// Pre-releases since the last stable release.
-@derive(Eq, Show, std.Json)
+@derive(std.Json)
 @std.Json(deny_unknown_fields: true)
 priv struct Pre {
     tag: str
@@ -37,6 +37,9 @@ priv fn read_json<T: std.Json>(path: str, source: str) -> T fails { Error } {
 
 priv fn render_pre(pre: Pre) -> str { "${std.json.encode(pre)}\n" }
 
+/// Whether all packages have the same version, because the settings name no groups.
+priv fn has_one_version(settings: Settings) -> bool { settings.fixed is .None && settings.linked.is_empty() }
+
 /// Puts each package that can have a release into a group. Without `fixed` and `linked`, all of them
 /// have the same version: nobody can use two packages from different commits of a repo if both use
 /// a third one.
@@ -47,7 +50,7 @@ priv fn make_groups(settings: Settings, packages: Vec<Package>) -> Vec<Group> fa
     for names in settings.linked { lists.push((false, names.clone())) }
     lists.push((false, settings.ignore.clone()))
     for at in 0..lists.len() {
-        let (fixed, names) = lists[at].clone()
+        let (fixed, names) = lists[at]
         let group: Vec<u64> = []
         for name in names {
             let i = index_of(packages, name) ?? fail Error { message: "$SETTINGS names the package \"$name\", which the workspace does not have; correct the name" }
@@ -60,7 +63,7 @@ priv fn make_groups(settings: Settings, packages: Vec<Package>) -> Vec<Group> fa
         if at + 1 < lists.len() { groups.push(Group { fixed, packages: group }) }
     }
     let rest = [i for i in 0..packages.len() if packages[i].version.is_some() && !listed.contains(packages[i].name)]
-    if settings.fixed is .None && settings.linked.is_empty() { return [Group { fixed: true, packages: rest }] }
+    if has_one_version(settings) { return [Group { fixed: true, packages: rest }] }
     for i in rest { groups.push(Group { fixed: true, packages: [i] }) }
     groups
 }

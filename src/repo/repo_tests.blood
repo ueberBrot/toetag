@@ -143,7 +143,7 @@ test "a workspace release that fails or stops releases nothing twice" {
         let files = demo_workspace()
         if exit {
             files = applied(files, plan(files)?.edits)
-            files.pre = .Some((files.pre ?? "").replace("false", "true"))
+            files.pre = .Some(ended(files.pre ?? "")?)
         }
         let done = provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
             write_demo(files)?

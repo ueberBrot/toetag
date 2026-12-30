@@ -34,6 +34,9 @@ priv fn three_packages() -> Files {
     files
 }
 
+/// The text of `pre.json` after `toetag pre exit`.
+priv fn ended(pre: str) -> str fails { Error } { render_pre(Pre { exit: true, ..read_json(PRE, pre)? }) }
+
 const PATCH: str = "---\n\"demo\": patch\n---\n\nFix a.\n"
 const MINOR: str = "---\n\"demo\": minor\n---\n\nAdd b.\n"
 const EMPTY: str = "---\n---\n"
@@ -84,9 +87,6 @@ priv fn said(command: Command) -> str needs { System } {
         e => e.message,
     }
 }
-
-/// The packages and versions of a plan, one in each line.
-priv fn versions_text(plan: Plan) -> str { std.text.join([package_line(package, Look {}) for package in package_states(plan)], "\n") }
 
 priv fn plan_error(files: Files) -> str { try { plan(files)?; "no error" } catch { e => e.message } }
 

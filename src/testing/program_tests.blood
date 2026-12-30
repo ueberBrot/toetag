@@ -112,6 +112,7 @@ test "the built program works in a Git repo" {
         verify_lock(new_repo(tmp, program, "lock")?)?
         verify_fixed(new_repo(tmp, program, "fixed")?)?
         verify_independent(new_repo(tmp, program, "independent")?)?
+        verify_moved(new_repo(tmp, program, "moved")?)?
         verify_hostile(new_repo(tmp, program, "hostile")?)?
         verify_foreign(new_repo(tmp, program, "foreign")?)?
         verify_upgrade(new_repo(tmp, program, "upgrade")?)?
@@ -424,9 +425,13 @@ priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, 
     git_out(s, ["tag", "b-v0.1.1/x"])?
     assert toetag(s, ["tag"])?.starts_with("1 toetag: git tag failed: ")
     assert git_out(s, ["tag", "--list", "a-*"])? == ""
-    git_out(s, ["tag", "--delete", "b-v0.1.1/x"])?
+    put(s, ".git/packed-refs.lock", "")?
+    assert toetag(s, ["tag"])?.ends_with("; also run git tag --delete a-v0.0.1, because toetag could not delete these new tags")
+    std.sys.Fs.remove("${s.dir}/.git/packed-refs.lock")?
+    git_out(s, ["tag", "--delete", "a-v0.0.1", "b-v0.1.1/x"])?
     // If somebody stopped it, it creates only the missing tag.
     git_out(s, ["tag", "a-v0.0.1"])?
+    git_out(s, ["commit", "--quiet", "--allow-empty", "--message", "x"])?
     assert toetag(s, ["tag"])? == "0 created the tag b-v0.1.1\ntoetag: to release, run git push --follow-tags"
     assert toetag(s, ["tag"])? == "0 a-v0.0.1 already exists\nb-v0.1.1 already exists"
     git_out(s, ["tag", "--delete", "a-v0.0.1", "b-v0.1.1"])?
@@ -461,6 +466,26 @@ priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, 
     commit(s)?
     put(s, "lib/c/package.blood", "Package { name: \"c\", version: \"0.0.1\" }\n")?
     assert toetag(s, since)?.starts_with("0 ")
+}
+
+/// A package that got its last tag before it moved into a workspace.
+priv fn verify_moved(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+    put(s, "CHANGELOG.md", "## 0.0.1\n\nx\n")?
+    commit(s)?
+    git_out(s, ["tag", "v0.0.1"])?
+    std.sys.Fs.make_dir_all("${s.dir}/lib/demo")?
+    git_out(s, ["mv", "package.blood", "README.md", "CHANGELOG.md", "lib/demo"])?
+    put(s, "workspace.blood", "Workspace { members: [\"lib/*\"] }\n")?
+    put(s, SETTINGS, INDEPENDENT)?
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("1 toetag: v0.0.1 already exists on another commit;")
+    // The new form of the tag comes first.
+    git_out(s, ["tag", "demo-v0.0.1"])?
+    assert toetag(s, ["tag", "--list"])? == "0 demo-v0.0.1"
+    // The old tag is not for another package with the same version.
+    put(s, "lib/demo/package.blood", "Package { name: \"other\", version: \"0.0.1\" }\n")?
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("0 created the tag other-v0.0.1\n")
 }
 
 /// Files that must not be read, written or deleted.
