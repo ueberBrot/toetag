@@ -99,7 +99,7 @@ priv fn ask_bumps(mut screen: Screen, mut picks: Vec<Pick>, files: Option<Files>
             let note = match bump {
                 .Patch => "a fix",
                 .Minor => "something new",
-                .Major => if step.starts_with("0.") && step.ends_with(" -> 1.0.0") { "the first stable version" } else { "users must change their code" },
+                .Major => if step.ends_with(" -> 1.0.0") { "the first stable version" } else { "users must change their code" },
             }
             items.push(Item { name: "$bump", note: if step.is_empty() { note } else { "$step, $note" }, style: style_of(bump) })
         }

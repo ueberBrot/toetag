@@ -122,6 +122,12 @@ test "without a terminal, add never waits" {
         let seen = seen_in(Args { json: true, command: .Add(AddArgs {}) }, true)?
         assert seen.code == 1 && seen.out == "${json_of_error(missing)}\n" && seen.err == ""
     }
+    // A terminal that can't move its cursor can't show the questions.
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, FakeTty(60, 20) } {
+        std.sys.Env.Test.set("TERM", "dumb")
+        write_demo(demo_files([]))?
+        assert seen_in(Args { json: false, command: .Add(AddArgs {}) }, true)?.err.contains("--bump and --message are missing")
+    }
 }
 
 test "colors and marks are only for a terminal" {

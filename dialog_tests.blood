@@ -95,7 +95,7 @@ test "add shows the versions of the next release" {
     let own = Files { settings: .Some("{\"fixed\": []}"), ..shared.clone() }
     let first = "patch  0.0.1 -> 0.0.2, a fix\n  minor  0.0.1 -> 0.1.0, something new\n  major  0.0.1 -> 1.0.0, the first stable version\n"
     let cases: Vec<(Files, str, Vec<str>)> = [
-        (one.clone(), "\rx\r\r", [first.clone(), "\n  demo  patch  0.0.1 -> 0.0.2\n\n  x\n"]),
+        (one.clone(), "\rx\r\r", [first, "\n  demo  patch  0.0.1 -> 0.0.2\n\n  x\n"]),
         // The changes that wait already count too.
         (demo_files([("a.md", MINOR)]), "\rx\r\r", ["patch  0.0.1 -> 0.1.0, a fix\n", "  demo  patch  0.0.1 -> 0.1.0\n"]),
         (Files { pre: .Some("{\"tag\": \"rc\"}"), ..one.clone() }, "\rx\r\r", ["major  0.0.1 -> 1.0.0-rc.0, users must change their code\n"]),
