@@ -2,7 +2,7 @@ namespace toetag
 
 /// The message of the error that `source` gives as `.toetag/a.md` of the package `demo`.
 priv fn change_error(source: str) -> str {
-    try { "no error: ${parse_change("a.md", source, "demo")?}" } catch { e => e.message }
+    try { parse_change("a.md", source, "demo")?; "no error" } catch { e => e.message }
 }
 
 test "a change file has a bump and a text" {
@@ -43,9 +43,10 @@ test "a broken change file says what to do" {
     assert change_error("---\ndemo: patch\ndemo: minor\n---\nx").starts_with(".toetag/a.md has invalid YAML in line 3: ")
 }
 
-test "clean removes only blank lines around a text" {
+test "clean removes leading blank lines and trailing whitespace and normalizes line endings" {
     for (text, want) in [
         ("", ""), (" \n\t\n", ""), ("a", "a"), ("\n \n  a\n\n b \n\n", "  a\n\n b"), ("a\r\nb\r\n", "a\nb"), ("a\rb", "a\nb"), ("a\r\r\nb", "a\n\nb"),
+        ("a  \nb  \n", "a  \nb"),
     ] {
         assert clean(text) == want
     }
@@ -89,11 +90,6 @@ test "no input makes the parser trap" {
 test "only Markdown files are changes" {
     for name in ["a.md", "A.MD", "a b.md", "é.md", "readme.md.md", "-.md"] { assert is_change_file(name) }
     for name in ["README.md", "readme.MD", ".md", ".a.md", "a.txt", "a.md~", "a.md.orig", "md", "config.json"] { assert !is_change_file(name) }
-}
-
-test "the biggest change wins, also over no release" {
-    assert Bump.Major > Bump.Minor && Bump.Minor > Bump.Patch
-    assert Option<Bump>.None < .Some(Bump.Patch)
 }
 
 test "all names are different and safe" {

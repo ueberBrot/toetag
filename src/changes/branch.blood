@@ -21,10 +21,11 @@ priv fn check_since(repo: Repo, packages: Vec<Package>, since: str)
         if fields[2 * i].ends_with(" A") && is_new_change(path, folder) { return }
         if !is_in(path, folder) { outside = true }
         let package = (try manifests.index_of(path)).ok() ?? continue
-        let old = git(root, ["cat-file", "blob", fields[2 * i].split(" ")[2].clone()])?
-        if old.status != .Code(0) { continue }
-        // The old version can be one that `toetag` does not support.
-        let before = try { parse_package(Source { manifest: old.stdout })?.version } catch { Error { .. } => return }
+        // A new file has no old one.
+        if fields[2 * i].starts_with(":000000 ") { continue }
+        let old = git_text(root, ["cat-file", "blob", fields[2 * i].split(" ")[2].clone()])?
+        // An old file that `toetag` can't read does not prove a release.
+        let before = try { parse_package(Source { manifest: old })?.version } catch { Error { .. } => continue }
         // The first version of a package is no release.
         if before is .Some && packages[package].version is .Some && before != packages[package].version { return }
     }
@@ -42,16 +43,16 @@ priv fn is_in(path: str, folder: str) -> bool { path.starts_with("$folder/") }
 
 /// Whether a new file with this path in the repo is a change file.
 priv fn is_new_change(path: str, folder: str) -> bool {
-    if !is_in(path, folder) { return false }
-    let name = path[folder.len() + 1..].clone()
+    let name = path.strip_prefix("$folder/") ?? return false
     !name.contains("/") && is_change_file(name)
 }
 
 /// The output of `git diff --raw -z` from where the branch left `since` to the files as they are.
 priv fn changed_files(root: str, since: str) -> str needs { Git } fails { Error, std.sys.IoError } {
     // Without renames, a renamed change file counts as new. With them, so would not a new file that
-    // has the text of a deleted one, and all files of `toetag add --empty` have the same text.
-    // Without the setting, Git can also list files that only have a new date.
+    // has the text of a deleted one, and all files of `toetag add --empty` without a message have
+    // the same text.
+    // If a user turned this setting off, Git also lists files that only have a new date.
     let diff: Vec<str> = ["-c", "diff.autoRefreshIndex=true", "diff", "--raw", "--no-abbrev", "--no-renames", "-z"]
     // Git would read `-x` as an option, and `^x` as all commits that are not in `x`.
     let is_name = !since.starts_with("-") && !since.starts_with("^")
@@ -61,7 +62,7 @@ priv fn changed_files(root: str, since: str) -> str needs { Git } fails { Error,
         let args = diff.clone()
         args.append_cloned(["--merge-base", "$since^{commit}", "--"])
         let out = git(root, args)?
-        if out.status == .Code(0) { return out.stdout.clone() }
+        if out.status == .Code(0) { return out.stdout }
     }
     let found = if is_name { commit_of(root, since)? } else { Option<str>.None }
     let .Some(tip) = found else {
@@ -78,11 +79,9 @@ priv fn changed_files(root: str, since: str) -> str needs { Git } fails { Error,
 priv fn find_changed(repo: Repo, packages: Vec<Package>) -> Vec<bool> needs { Git } fails { Error, std.sys.IoError } {
     let changed = [false for _ in packages]
     let root = git_root(repo)?
-    let base = loop (names: Vec<str> = ["origin/HEAD", "origin/main", "origin/master", "main", "master"]) {
-        if names.is_empty() { return changed }
-        if commit_of(root, names[0])?.is_some() { break names[0].clone() }
-        continue(names.slice(1, names.len()))
-    }
+    let base = for name in ["origin/HEAD", "origin/main", "origin/master", "main", "master"] {
+        if commit_of(root, name)?.is_some() { break name.clone() }
+    } else { return changed }
     let folders: Vec<str> = []
     // Such as `lib/a/`, or nothing for the first folder of the repo.
     for package in packages { folders.push(git_path(repo, package.dir, "package.blood")?.strip_suffix("package.blood") ?? "") }
