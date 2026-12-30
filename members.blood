@@ -8,7 +8,7 @@ namespace toetag
 priv fn find_members(root: str, source: str) -> Vec<str> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let found: Vec<str> = []
     for member in parse_members(source)? {
-        let missing = Error { message: "workspace.blood has the member \"$member\", but there is no such package" }
+        let missing = Error { message: "workspace.blood has the member \"$member\", but there is no such package; create it, or delete the member" }
         let names = member.split("/")
         // `pkg/` is `pkg`, and `./pkg` too.
         if names.len() > 1 && names[names.len() - 1].is_empty() { names.truncate(names.len() - 1) }

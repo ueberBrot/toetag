@@ -21,7 +21,6 @@ priv struct Files {
 priv struct Edit { path: str, old: Option<str>, new: Option<str> }
 
 priv struct Plan {
-    workspace: bool
     packages: Vec<Package>
     /// The changes that no release has yet.
     changes: Vec<Change>
@@ -96,7 +95,7 @@ priv fn plan(files: Files) -> Plan fails { Error } {
     let one_tag = !files.workspace || settings.fixed is .None && settings.linked.is_empty()
     let note = ""
     let edits = make_edits(files, packages, uses, bumps, released, one_tag, mut note)?
-    Plan { workspace: files.workspace, packages, changes: waiting, one_tag, edits, note }
+    Plan { packages, changes: waiting, one_tag, edits, note }
 }
 
 /// The packages in `files`, with the ones that the settings ignore.

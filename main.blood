@@ -1,271 +1,68 @@
 /// Versions and changelogs for Blood packages, from one small file for each change.
 namespace toetag
 
-/// Versions and changelogs for Blood packages
-// A program can't read `package.blood`, so `.github/set-version.sh` changes the version here.
-@derive(cli.Command)
-@cli.Command(name: "toetag", version: "toetag 0.0.0", after_help: "Each branch adds a change file. A release uses all of them:\n\n  toetag add --bump patch --message \"Fix the crash on empty input.\"\n  toetag version\n  git add --all && git commit --message \"Release 0.0.2\"\n  toetag tag\n  git push --follow-tags")
-pub enum Args {
-    /// Describe a change in a new file in .toetag/
-    Add {
-        @cli.Command(short: "b", help: "How far the change raises the version")
-        bump: Option<Bump>
-        @cli.Command(short: "m", value_name: "TEXT", help: "The text for the changelog, in Markdown")
-        message: Option<str>
-        @cli.Command(short: "p", value_name: "NAME", conflicts: "empty", help: "The package that changes, in a workspace. Can be used more than once")
-        package: Vec<str>
-        @cli.Command(conflicts: "bump", help: "Say that the change needs no release")
-        empty: bool
+pub fn main() -> u8 needs { System, std.sys.Stdio, std.sys.Tty } {
+    let words = std.os.args()
+    let args = cli.parse<Args>(words) catch {
+        usage => {
+            if usage.code == 0 || !words.contains("--json") { return cli.report(usage) }
+            let line = usage.message.lines()[0].clone()
+            say(json_of_error("${line.strip_prefix("error: ") ?? line}; see toetag --help")) catch { std.sys.IoError { .. } => return 1 }
+            return usage.code
+        }
     }
-    /// Show the waiting changes and the next version
-    Status {
-        @cli.Command(value_name: "REF", help: "Fail if this branch has changes since REF, but no new file in .toetag/ and no new version")
-        since: Option<str>
-    }
-    /// Set the next version, update CHANGELOG.md and delete the used files
-    Version
-    /// Start or end pre-releases, such as 1.0.0-rc.0
-    Pre { command: PreCommand }
-    /// Create the Git tag of the current version, without a push
-    Tag {
-        @cli.Command(help: "Only print the tags of the current versions, for scripts")
-        list: bool
-    }
-    /// Print the changelog of a version
-    Notes {
-        @cli.Command(positional: true, value_name: "VERSION", help: "A version, a tag or a package. Without it, the current version")
-        of: Option<str>
-    }
-    /// Replace this program with the latest release
-    Upgrade
+    run_or_refuse(args, ".")
 }
 
-@derive(cli.Command)
-pub enum PreCommand {
-    /// Make pre-releases from now on
-    Enter {
-        @cli.Command(positional: true, value_name: "NAME", help: "Such as alpha, beta, rc or next")
-        name: str
-    }
-    /// Make the next release a stable one
-    Exit
-}
-
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+/// Runs the command `args` in the folder `start`, and returns the exit code.
+priv fn run_or_refuse(args: Args, start: str) -> u8 needs { System, std.sys.Stdio, std.sys.Tty } {
     try {
-        let args = cli.parse<Args>(std.os.args())?
-        run(args, ".")?
+        run(args, start)?
         0
     } catch {
-        cli.Usage { message, usage, code, kind } => cli.report(cli.Usage { message, usage, code, kind }),
-        std.sys.IoError { kind, path } => refuse("${std.sys.io(kind, path)}"),
-        e => refuse(e.message),
+        std.sys.IoError { kind, path } => refuse(args, "${std.sys.io(kind, path)}${remedy(kind)}"),
+        e => refuse(args, e.message),
     }
 }
 
-priv fn refuse(message: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("toetag: ${visible(message)}")
+/// Prints an error, and returns the exit code for it.
+priv fn refuse(args: Args, message: str) -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    if args.json { say(json_of_error(message)) catch { std.sys.IoError { .. } => return 1 } } else {
+        let look = look_for(2, args.color)
+        std.sys.Stdio.eprintln("${look.mark(BAD, "✗", "toetag: ")}${visible(message)}")
+    }
     1
 }
 
-/// `line` for a terminal or the log of a workflow. A stranger can write the texts and file names in
-/// a repo, and GitHub Actions takes `##[` anywhere in a line for a command.
-priv fn visible(line: str) -> str { line.escape_term_hazards().replace("##[", "## [") }
-
-/// Runs the command `args` for the package of the folder `start`.
-priv fn run(args: Args, start: str)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
-    fails { Error, std.sys.IoError }
-{
-    if args is .Upgrade {
-        let rest = upgrade(std.sys.Process.self_path()?)?
-        if !rest.is_empty() { say(rest)? }
-        return
+/// What to do after an error of the system.
+priv fn remedy(kind: std.sys.IoKind) -> str {
+    match kind {
+        .Denied | .NotPermitted => "; change the permissions, then run the command again",
+        _ => "; look at that path, then run the command again",
     }
-    let repo = find_repo(start)?
-    match args {
-        .Add { bump, message, package, empty } => add(repo, start, bump, message, package, empty)?,
-        .Status { since } => {
-            let plan = plan(read_files(repo)?)?
-            say(status_text(plan))?
-            if since is .Some(name) { check_since(repo, plan.packages, name)? }
-        },
-        .Version => {
-            let plan = plan(read_files(repo)?)?
-            apply(repo, plan.edits)?
-            say(version_text(plan))?
-        },
-        .Pre { command: .Enter { name } } => say(enter_pre(repo, name)?)?,
-        .Pre { command: .Exit } => say(exit_pre(repo)?)?,
-        .Tag { list } => {
-            let plan = plan(read_files(repo)?)?
-            if list { std.sys.Stdio.write_out(list_tags(repo, plan)?)? } else { say(create_tags(repo, plan)?)? }
-        },
-        .Upgrade => {},
-        .Notes { of } => {
-            let text = notes(repo, of)?
-            say(if std.sys.Stdio.is_tty(1) { std.text.join([line.escape_term_hazards() for line in text.lines()], "\n") } else { text })?
-        },
+}
+
+/// Runs the command `args` in the folder `start`.
+priv fn run(args: Args, start: str) needs { System, std.sys.Stdio, std.sys.Tty } fails { Error, std.sys.IoError } {
+    let command = args.command.clone()
+    if command is .Mcp | .Upgrade && args.json { fail Error { message: "this command has no JSON; run it without --json" } }
+    if command is .Mcp { return serve(start)? }
+    if command is .Upgrade { return upgrade(std.sys.Process.self_path()?)? }
+    // With --json, a script reads the answer.
+    if command is .Add(given) && !args.json && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) {
+        command = .Add(complete(find_repo(start)?, start, given, look_for(2, args.color))?)
+    }
+    let answer = answer(command, start)?
+    if args.json { return say(json_of(answer))? }
+    let look = look_for(1, args.color)
+    let text = text_of(answer, look)
+    // The notes can go into a file, and then they stay as they are.
+    if answer is .Notes && look.has_marks { text = std.text.join([line.escape_term_hazards() for line in text.lines()], "\n") }
+    if !text.is_empty() { say(text)? }
+    if hint_of(answer) is .Some(hint) {
+        let look = look_for(2, args.color)
+        std.sys.Stdio.eprintln("${look.mark(ACCENT, "→", "toetag: ")}${visible(hint)}")
     }
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
-
-priv fn add(repo: Repo, start: str, bump: Option<Bump>, message: Option<str>, names: Vec<str>, empty: bool)
-    needs { std.sys.Fs, std.sys.Stdio }
-    fails { Error, std.sys.IoError }
-{
-    let packages = read_packages(repo)?
-    let can_ask = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
-    let bumps: Vec<(str, Bump)> = []
-    if !empty {
-        for i in choose_packages(packages, std.path.relative(repo.dir, std.sys.Fs.resolve(start)?), names, can_ask)? {
-            if bump.is_none() && !can_ask { fail Error { message: "--bump is missing; add --bump patch, minor or major, or --empty for a change that needs no release" } }
-            bumps.push((packages[i].name.clone(), bump ?? ask_bump(packages[i])?))
-        }
-    }
-    let text = if message is .Some(given) { clean(given) } else if empty { "" } else {
-        if !can_ask { fail Error { message: "--message is missing; add --message with the text for the changelog" } }
-        ask("What changed, in one line? ")?
-    }
-    if text.is_empty() && !empty { fail Error { message: "the text is empty; say what changed, for the people who use ${bumps[0].0}" } }
-    say("created ${write_change(repo, render_change(bumps, text))?}")?
-}
-
-/// The packages `names`, or else the only one, or the one of the folder `dir`, or the answer.
-priv fn choose_packages(packages: Vec<Package>, dir: str, names: Vec<str>, can_ask: bool) -> Vec<u64>
-    needs { std.sys.Stdio }
-    fails { Error, std.sys.IoError }
-{
-    let all = [i for i in 0..packages.len() if packages[i].version.is_some()]
-    if names.is_empty() {
-        if all.len() == 1 { return all }
-        // The inner one of two packages is the later one.
-        let inside = [i for i in all if !packages[i].dir.is_empty() && "$dir/".starts_with("${packages[i].dir}/")]
-        if !inside.is_empty() { return [inside[inside.len() - 1]] }
-    }
-    let known = std.text.join([packages[i].name.clone() for i in all], ", ")
-    if names.is_empty() && !can_ask { fail Error { message: "--package is missing; add --package with one of $known" } }
-    let wanted = if names.is_empty() { ask("Which packages? ($known) ")?.replace(",", " ").split_whitespace() } else { names.clone() }
-    let chosen: Vec<u64> = []
-    for name in wanted {
-        let i = index_of(packages, name) ?? fail Error { message: "there is no package \"$name\"; use one of $known" }
-        if packages[i].version.is_none() { fail Error { message: "the package $name has no version, so it gets no release; use one of $known" } }
-        if !chosen.contains(i) { chosen.push(i) }
-    }
-    if chosen.is_empty() { fail Error { message: "no package was named; use one of $known" } }
-    if chosen.any({ i => packages[i].ignored }) && !chosen.all({ i => packages[i].ignored }) {
-        fail Error { message: "$SETTINGS ignores some of these packages; run toetag add once for them, and once for the others" }
-    }
-    chosen
-}
-
-/// Asks until the answer is a bump.
-priv fn ask_bump(package: Package) -> Bump needs { std.sys.Stdio } fails { Error, std.sys.IoError } {
-    let version = if package.version is .Some(current) { current.to_str() } else { "" }
-    loop {
-        let answer = ask("Bump ${package.name} $version by patch, minor or major? ")?
-        if (try Bump.parse(answer.trim())).ok() is .Some(bump) { return bump }
-    }
-}
-
-priv fn ask(question: str) -> str needs { std.sys.Stdio } fails { Error, std.sys.IoError } {
-    std.sys.Stdio.write_out(question)?
-    // A terminal gives one line at a time.
-    let line = std.bytes.Bytes.new()
-    if std.sys.Stdio.read_in(mut line)? == 0 { fail Error { message: "cancelled; nothing was written" } }
-    clean(std.text.from_utf8_lossy(line))
-}
-
-/// A line for each package, such as `demo 0.0.1 -> 0.0.2`.
-priv fn versions_text(plan: Plan) -> str {
-    let lines: Vec<str> = []
-    for package in plan.packages {
-        let name = package.name
-        lines.push(if package.version is .Some(version) {
-            if package.next is .Some(next) { "$name $version -> $next" } else if package.ignored { "$name $version, ignored in $SETTINGS" } else { "$name $version, no change waits for a release" }
-        } else { "$name has no version, so it gets no release" })
-    }
-    std.text.join(lines, "\n")
-}
-
-/// The answer of `toetag status`.
-priv fn status_text(plan: Plan) -> str {
-    let out = versions_text(plan)
-    for change in plan.changes {
-        let text = change.text[..line_end(change.text, 0)].clone()
-        let kinds = [if plan.workspace { "$bump  $name" } else { "$bump" } for (name, bump) in change.bumps]
-        if kinds.is_empty() { kinds.push("empty") }
-        for kind in kinds {
-            let line = "  $kind  ${change.file}  $text".trim_end()
-            out.push("\n${visible(line)}")
-        }
-    }
-    out
-}
-
-/// The answer of `toetag version`.
-priv fn version_text(plan: Plan) -> str {
-    let out = versions_text(plan)
-    for edit in plan.edits {
-        out.push("\n  ${if edit.new.is_some() { "changed" } else { "deleted" }} ${visible(edit.path)}")
-    }
-    if !plan.note.is_empty() { out.push("\n${plan.note}") }
-    out
-}
-
-priv fn enter_pre(repo: Repo, name: str) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let files = read_files(repo)?
-    let pre: Pre = if files.pre is .Some(source) { read_json(PRE, source)? } else { Pre { tag: "" } }
-    pre.tag = name.clone()
-    pre.exit = false
-    files.pre = .Some(render_pre(pre))
-    // Fails if the name is not valid, or if it is lower than the one of a version now.
-    for package in plan(files)?.packages {
-        let version = package.version.clone() ?? continue
-        if is_prerelease(package) && next_version(version, .Patch, .Some(name.clone()))? <= version {
-            fail Error { message: "${package.name} has $version, and versions with $name would be lower; choose a name that comes later in the alphabet" }
-        }
-    }
-    let _ = parse_tag(name, 0)?
-    if !has_folder(repo)? { std.sys.Fs.make_dir_all(std.path.join(repo.dir, ".toetag"))? }
-    write_file(repo, PRE, files.pre, .None)?
-    "toetag version now makes pre-releases such as 1.2.3-$name.0; commit $PRE"
-}
-
-priv fn exit_pre(repo: Repo) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let files = read_files(repo)?
-    let source = files.pre ?? fail Error { message: "there are no pre-releases to end; toetag pre enter starts them" }
-    let pre: Pre = read_json(PRE, source)?
-    pre.exit = true
-    // Without a pre-release, there is nothing to turn into a stable one.
-    let is_done = pre.used.is_empty() && !parse_packages(files)?.any(is_prerelease)
-    write_file(repo, PRE, if is_done { .None } else { .Some(render_pre(pre)) }, .None)?
-    "toetag version now makes stable releases; commit $PRE"
-}
-
-/// The changelog sections of a version, a tag or a package. `.None` is the current version.
-priv fn notes(repo: Repo, of: Option<str>) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let packages = read_packages(repo)?
-    if packages.all({ package => package.files.changelog.is_none() }) {
-        fail Error { message: "there is no CHANGELOG.md; toetag version creates it" }
-    }
-    let sections: Vec<str> = []
-    let is_found = false
-    for package in packages {
-        let current = package.version.clone() ?? continue
-        let wanted = of ?? current.to_str()
-        let is_named = wanted == package.name || wanted.starts_with("${package.name}-v")
-        let version = if wanted == package.name { current.to_str() } else {
-            wanted.strip_prefix("${package.name}-v") ?? wanted.strip_prefix("v") ?? wanted
-        }
-        if package.ignored && !is_named { continue }
-        let text = section_text(package.files.changelog ?? "", version) ?? continue
-        if is_named || !repo.workspace { return text }
-        is_found = true
-        if text != NO_CHANGES { sections.push("## ${package.name} $version\n\n$text") }
-    }
-    if sections.is_empty() && is_found { return NO_CHANGES.clone() }
-    if sections.is_empty() { fail Error { message: "CHANGELOG.md has no section for \"${of ?? "the current version"}\"" } }
-    std.text.join(sections, "\n\n")
-}

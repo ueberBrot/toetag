@@ -3,28 +3,28 @@ namespace toetag
 
 const INSTALLER: str = "https://github.com/ueberBrot/toetag/releases/latest/download/install.sh"
 
-/// Runs the installer of the latest release for the program at `path`, and returns what is left to do.
-priv fn upgrade(path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+/// Runs the installer of the latest release for the program at `path`, unless
+/// another program has to do it.
+priv fn upgrade(path: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let program = std.sys.Fs.resolve(path)?
-    if program.contains("/Cellar/toetag/") { return "Homebrew installed this toetag; run brew upgrade toetag" }
+    if program.contains("/Cellar/toetag/") { fail Error { message: "Homebrew installed this toetag; run brew upgrade toetag" } }
     // The installer replaces what has this name.
     if !program.ends_with("/toetag") {
         fail Error { message: "the program at $program does not have the name toetag, so an upgrade would not replace it; rename it, or install toetag again" }
     }
     let got = run_tool(["curl", "--proto", "=https", "--proto-redir", "=https", "-fsSL", "--retry", "3", INSTALLER], .Capture)?
-    if got.status != .Code(0) { fail Error { message: "the installer could not be downloaded: ${got.stderr.trim()}" } }
+    if got.status != .Code(0) { fail Error { message: "the installer could not be downloaded: ${got.stderr.trim()}; try again later" } }
     let folder = std.path.parent(program) ?? "/"
     // The installer says itself what it did, or what went wrong.
     if run_tool(["/bin/sh", "-c", got.stdout, "install.sh", "--bin-dir", folder], .Inherit)?.status != .Code(0) {
-        fail Error { message: "the upgrade failed; this version stays" }
+        fail Error { message: "the upgrade failed, and this version stays; the lines above say why" }
     }
-    ""
 }
 
 priv fn run_tool(words: Vec<str>, output: std.sys.Stream) -> std.sys.Output needs { std.sys.Process } fails { Error, std.sys.IoError } {
     let command = std.sys.Command { args: words.slice(1, words.len()), stdout: output.clone(), stderr: output.clone(), ..std.sys.command(words[0]) }
     try { std.sys.Process.run_status(command)? } catch {
-        std.sys.IoError { kind: .NotFound, .. } => fail Error { message: "${words[0]} is not installed, or not in PATH" },
+        std.sys.IoError { kind: .NotFound, .. } => fail Error { message: "${words[0]} is not in PATH; install it first" },
         _ => ?
     }
 }

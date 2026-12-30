@@ -62,7 +62,7 @@ priv fn parse_package(source: Source) -> Package fails { Error } {
     if block.field("version") is .Some(start) {
         let text = plain_string(tokens, start) ?? fail missing.clone()
         let version = try { semver.Version.parse(text)? } catch {
-            e => fail Error { message: "$path has the version \"$text\", which is not valid: $e" },
+            e => fail Error { message: "$path has the version \"$text\", which is not valid: $e; use one such as 0.0.1" },
         }
         if version.has_build() { fail Error { message: "$path has the version $text; toetag does not support the part from + on" } }
         package.version = .Some(version)

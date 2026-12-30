@@ -247,13 +247,13 @@ test "pre-releases end in the same release as all changes at once" {
 
 test "install lines without the current version are named" {
     for (readme, note) in [
-        ("github:me/repo@v0.0.0 --path pkg/a", "\nno install line has the version before this release; look at README.md"), ("github:me/repo@v0.0.1 --path pkg/a", ""),
+        ("github:me/repo@v0.0.0 --path pkg/a", "no install line has the version before this release; look at README.md"), ("github:me/repo@v0.0.1 --path pkg/a", ""),
         ("github:me/a@v0.0.0", ""), ("", ""),
     ] {
         let files = Files { workspace: true, packages: [member("a", "0.0.1", "")], readme: .Some(readme.clone()), changes: [("x.md", change_file("a: patch", "x"))] }
-        assert version_text(plan(files)?).ends_with("changed pkg/a/package.blood$note")
+        assert plan(files)?.note == note
         files.changes = []
-        assert version_text(plan(files)?) == "a 0.0.1, no change waits for a release"
+        assert plan(files)?.note == "" && plan(files)?.edits.is_empty()
     }
 }
 

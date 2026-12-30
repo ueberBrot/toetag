@@ -32,7 +32,7 @@ priv struct Group {
 }
 
 priv fn read_json<T: std.Json>(path: str, source: str) -> T fails { Error } {
-    try { std.json.decode<T>(source)? } catch { e => fail Error { message: "$path is not valid: ${e.format_in(source)}" } }
+    try { std.json.decode<T>(source)? } catch { e => fail Error { message: "$path is not valid: ${e.format_in(source)}; correct it" } }
 }
 
 priv fn render_pre(pre: Pre) -> str { "${std.json.encode(pre)}\n" }

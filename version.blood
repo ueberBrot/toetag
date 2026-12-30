@@ -19,7 +19,7 @@ priv fn raise(version: semver.Version, bump: Bump) -> semver.Version fails { std
 /// 1.1.0-rc.1. The number goes on if a bigger change comes: 1.0.1-rc.0, then 1.1.0-rc.1.
 priv fn next_version(version: semver.Version, bump: Bump, tag: Option<str>) -> semver.Version fails { Error } {
     let next = try { raise(version, bump)? } catch {
-        _ => fail Error { message: "the version $version is too big to raise" },
+        _ => fail Error { message: "the version $version is too big to raise; set a smaller one in package.blood" },
     }
     let .Some(name) = tag else { return next }
     let last = version.pre.as_str().strip_prefix("$name.") ?? ""

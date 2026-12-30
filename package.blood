@@ -3,9 +3,11 @@ Package {
     version: "0.0.0"
     toolchain: "0.0.26"
     entry: "toetag.main"
-    caps: [.Env, .Fs, .Process, .Stdio]
+    caps: [.Env, .Fs, .Process, .Stdio, .Tty]
     deps: [
         Dep { name: "md", source: .Blood, caps: [] }
+        Dep { name: "mcp", source: .Blood, caps: [] }
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
         Dep { name: "semver", source: .Blood, caps: [] }
         Dep { name: "syntax", source: .Blood, caps: [] }
         Dep { name: "yaml", source: .Blood, caps: [] }

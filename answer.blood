@@ -1,0 +1,165 @@
+/// What the commands answer: as JSON for scripts and agents, or as text for people.
+namespace toetag
+
+/// The names of the variants are not in the JSON.
+priv enum Answer {
+    Added(ChangeState)
+    Status(StatusState)
+    Release(ReleaseState)
+    Tags(TagsState)
+    /// Only the names of the tags.
+    TagNames(TagsState)
+    /// `has_names` says if the text has a heading for each package.
+    Notes { state: NotesState, has_names: bool }
+    Pre(PreState)
+}
+
+@derive(std.Json)
+priv struct ChangeState { file: str, packages: Vec<Pick>, text: str }
+
+@derive(std.Json)
+priv struct PackageState { name: str, version: Option<str>, next: Option<str>, ignored: bool }
+
+@derive(std.Json)
+priv struct StatusState { packages: Vec<PackageState>, changes: Vec<ChangeState> }
+
+@derive(std.Json)
+priv struct ReleaseState { dry_run: bool, packages: Vec<PackageState>, files: Vec<FileState>, note: Option<str> }
+
+@derive(std.Json)
+priv struct FileState { path: str, action: Action }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+priv enum Action { Created, Changed, Deleted }
+
+@derive(std.Json)
+priv struct TagsState { dry_run: bool, tags: Vec<TagState> }
+
+/// `commit` is where the tag is. A missing tag has none.
+@derive(std.Json)
+priv struct TagState { name: str, state: TagKind, commit: Option<str> }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+priv enum TagKind { Created, Exists, Missing }
+
+@derive(Eq, std.Json)
+priv struct NotesState { notes: Vec<Note> }
+
+@derive(Eq, std.Json)
+priv struct Note { name: str, version: str, text: str }
+
+/// `pre` is the name of the pre-releases, such as `rc`, or nothing after their end.
+@derive(std.Json)
+priv struct PreState { pre: Option<str> }
+
+@derive(std.Json)
+priv struct Failure { error: FailureText }
+
+@derive(std.Json)
+priv struct FailureText { message: str }
+
+/// The answer as one line of JSON.
+priv fn json_of(answer: Answer) -> str {
+    safe_json(match answer {
+        .Added(state) => std.json.encode(state),
+        .Status(state) => std.json.encode(state),
+        .Release(state) => std.json.encode(state),
+        .Tags(state) | .TagNames(state) => std.json.encode(state),
+        .Notes { state, .. } => std.json.encode(state),
+        .Pre(state) => std.json.encode(state),
+    })
+}
+
+priv fn json_of_error(message: str) -> str { safe_json(std.json.encode(Failure { error: FailureText { message: message.clone() } })) }
+
+/// `##[` can only be in a string, and there `\u0023` means the same.
+priv fn safe_json(json: str) -> str { json.replace("##[", "#\\u0023[") }
+
+/// The answer as text, without a newline at the end.
+priv fn text_of(answer: Answer, look: Look) -> str {
+    let done = look.mark(GOOD, "✓")
+    match answer {
+        .Added(state) => "${done}created ${look.paint(STRONG, state.file)}",
+        .Status(state) => {
+            let lines = [package_line(package, look) for package in state.packages]
+            for change in state.changes { lines.append_move(change_lines(change, state.packages.len() > 1, look)) }
+            std.text.join(lines, "\n")
+        },
+        .Release(state) => {
+            let lines = [package_line(package, look) for package in state.packages]
+            for file in state.files {
+                let words = match file.action { .Created => ("created", "would create"), .Changed => ("changed", "would change"), .Deleted => ("deleted", "would delete") }
+                lines.push("  ${look.paint(QUIET, if state.dry_run { words.1 } else { words.0 })} ${visible(file.path)}")
+            }
+            std.text.join(lines, "\n")
+        },
+        .Tags(state) => {
+            let news = [tag.name.clone() for tag in state.tags if tag.state != .Exists]
+            let what = if state.dry_run { "would create" } else { "${done}created" }
+            if !news.is_empty() { return std.text.join(["$what the tag ${look.paint(STRONG, name)}" for name in news], "\n") }
+            std.text.join(["$done${tag.name} already exists" for tag in state.tags], "\n")
+        },
+        .TagNames(state) => std.text.join([tag.name.clone() for tag in state.tags], "\n"),
+        .Notes { state, has_names } => {
+            if !has_names { return state.notes[0].text.clone() }
+            let texts = ["## ${note.name} ${note.version}\n\n${note.text}" for note in state.notes if note.text != NO_CHANGES]
+            if texts.is_empty() { NO_CHANGES } else { std.text.join(texts, "\n\n") }
+        },
+        .Pre(state) => "${done}toetag version now makes ${if state.pre is .Some(name) { "pre-releases such as 1.2.3-$name.0" } else { "stable releases" }}",
+    }
+}
+
+/// What to do next, for people.
+priv fn hint_of(answer: Answer) -> Option<str> {
+    match answer {
+        .Release(state) => if state.note.is_some() || state.dry_run || state.files.is_empty() { state.note.clone() } else { .Some("commit these files, then run toetag tag") },
+        .Tags(state) => {
+            let news = [tag.name.clone() for tag in state.tags if tag.state == .Created]
+            if news.is_empty() { .None } else { .Some("to release, run git push origin ${std.text.join(news, " ")}") }
+        },
+        .Pre(_) => .Some("commit $PRE"),
+        _ => .None,
+    }
+}
+
+/// Such as `demo 0.0.1 -> 0.0.2`.
+priv fn package_line(package: PackageState, look: Look) -> str {
+    let name = look.paint(STRONG, package.name)
+    let .Some(version) = package.version else { return "$name ${look.paint(QUIET, "has no version, so it gets no release")}" }
+    if package.next is .Some(next) { return "$name $version -> ${look.paint(GOOD, next)}" }
+    "$name $version, ${look.paint(QUIET, if package.ignored { "ignored in $SETTINGS" } else { "no change waits for a release" })}"
+}
+
+/// Such as `  patch  brave-cats-run.md  Fix the crash.`, for each package.
+priv fn change_lines(change: ChangeState, has_names: bool, look: Look) -> Vec<str> {
+    let file = change.file[".toetag/".len()..].clone()
+    let first = visible(change.text[..line_end(change.text, 0)].trim_end())
+    let rest = "  ${look.paint(QUIET, visible(file))}${if first.is_empty() { "" } else { "  $first" }}"
+    if change.packages.is_empty() { return ["  empty$rest"] }
+    let lines: Vec<str> = []
+    for package in change.packages {
+        let bump = package.bump ?? continue
+        let style = match bump { .Patch => "", .Minor => WARNING, .Major => BAD }
+        lines.push("  ${look.paint(style, "$bump")}${if has_names { "  ${package.name}" } else { "" }}$rest")
+    }
+    lines
+}
+
+priv fn package_states(plan: Plan) -> Vec<PackageState> {
+    [PackageState {
+        name: package.name.clone(),
+        version: if package.version is .Some(version) { .Some(version.to_str()) } else { .None },
+        next: if package.next is .Some(next) { .Some(next.to_str()) } else { .None },
+        ignored: package.ignored,
+    } for package in plan.packages]
+}
+
+priv fn change_state(change: Change) -> ChangeState {
+    ChangeState {
+        file: ".toetag/${change.file}",
+        packages: [Pick { name: name.clone(), bump: .Some(bump) } for (name, bump) in change.bumps],
+        text: change.text.clone(),
+    }
+}

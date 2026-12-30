@@ -10,7 +10,8 @@ impl Show for Error {
 }
 
 /// How far a change raises the version.
-@derive(Copy, Eq, Ord, cli.Value)
+@derive(Copy, Eq, Ord, cli.Value, std.Json, std.JsonSchema)
+@std.Json(rename_all: "lowercase")
 pub enum Bump { Patch, Minor, Major }
 
 impl Show for Bump {
@@ -64,12 +65,12 @@ priv fn parse_bumps(path: str, front: str, example: str) -> Vec<(str, Bump)> fai
         yaml.parse_with(front, yaml.Options { allow_duplicate_keys: false, ..yaml.Options.default() })?
     } catch {
         // The front matter starts in line 2 of the file.
-        e => fail Error { message: "$path has invalid YAML in line ${e.line + 1}: ${e.msg}" },
+        e => fail Error { message: "$path has invalid YAML in line ${e.line + 1}: ${e.msg}; correct it, or delete the file and run toetag add" },
     }
     let bumps: Vec<(str, Bump)> = []
     let .Some(root) = doc.root_id() else { return bumps }
     if doc.kind(root) != .Map {
-        fail Error { message: "$path must have a line \"$example\": patch between the lines ---, or nothing" }
+        fail Error { message: "$path has a wrong form; it must have a line \"$example\": patch between the lines ---, or nothing" }
     }
     // The children are a key, its value, the next key and so on.
     let next = doc.first_child(root)

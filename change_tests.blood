@@ -37,7 +37,7 @@ test "a broken change file says what to do" {
     }
     for front in ["demo", "- demo", "- demo: patch"] {
         assert change_error("---\n$front\n---\nx")
-            == ".toetag/a.md must have a line \"demo\": patch between the lines ---, or nothing"
+            == ".toetag/a.md has a wrong form; it must have a line \"demo\": patch between the lines ---, or nothing"
     }
     assert change_error("---\ndemo: patch\n demo: x: y\n---\nx").starts_with(".toetag/a.md has invalid YAML in line 3: ")
     assert change_error("---\ndemo: patch\ndemo: minor\n---\nx").starts_with(".toetag/a.md has invalid YAML in line 3: ")

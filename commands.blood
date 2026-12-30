@@ -1,0 +1,142 @@
+/// Runs the commands. The command line and `toetag mcp` both use this, so that they do the same.
+namespace toetag
+
+priv bundle System = { std.sys.Env, std.sys.Fs, std.sys.Process }
+
+/// Runs `command` for the package or workspace of the folder `start`.
+priv fn answer(command: Command, start: str) -> Answer needs { System } fails { Error, std.sys.IoError } {
+    let repo = find_repo(start)?
+    match command {
+        .Add(args) => .Added(add(repo, start, args)?),
+        .Status(args) => {
+            let plan = plan(read_files(repo)?)?
+            if args.since is .Some(name) { check_since(repo, plan.packages, name)? }
+            .Status(StatusState { packages: package_states(plan), changes: [change_state(change) for change in plan.changes] })
+        },
+        .Version(args) => {
+            let plan = plan(read_files(repo)?)?
+            if !args.dry_run { apply(repo, plan.edits)? }
+            let files = [FileState {
+                path: edit.path.clone(),
+                action: if edit.new.is_none() { .Deleted } else if edit.old.is_none() { .Created } else { .Changed },
+            } for edit in plan.edits]
+            .Release(ReleaseState { dry_run: args.dry_run, packages: package_states(plan), files, note: if plan.note.is_empty() { .None } else { .Some(plan.note) } })
+        },
+        .Tag(args) => {
+            let plan = plan(read_files(repo)?)?
+            if args.list { .TagNames(list_tags(repo, plan)?) } else { .Tags(create_tags(repo, plan, args.dry_run)?) }
+        },
+        .Notes(args) => notes(repo, args.of)?,
+        .Pre { command: .Enter(args) } => .Pre(enter_pre(repo, args.name)?),
+        .Pre { command: .Exit } => .Pre(exit_pre(repo)?),
+        .Mcp | .Upgrade => fail Error { message: "this command has no answer; run it in a terminal" },
+    }
+}
+
+priv fn add(repo: Repo, start: str, args: AddArgs) -> ChangeState needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    // The command line refuses this itself, but not `toetag mcp`.
+    if args.empty && (!args.packages.is_empty() || args.bump.is_some()) {
+        fail Error { message: "an empty change is for no package and has no bump; leave them out, or leave out empty" }
+    }
+    let packages = read_packages(repo)?
+    let picks = if args.empty { [] } else { given_picks(packages, repo, start, args)? }
+    let missing: Vec<str> = []
+    if !args.empty {
+        if picks.is_empty() { missing.push("--package") } else if picks.any({ pick => pick.bump.is_none() }) { missing.push("--bump") }
+        if args.message.is_none() { missing.push("--message") }
+    }
+    if !missing.is_empty() {
+        let example = if repo.workspace { "--package ${packages[releasable(packages)[0]].name}:patch" } else { "--bump patch" }
+        let empty = if missing.contains("--message") { "; or toetag add --empty, if the change needs no release" } else { "" }
+        fail Error { message: "${std.text.join(missing, " and ")} ${if missing.len() == 1 { "is" } else { "are" }} missing; for example, run toetag add $example --message \"What changed.\"$empty" }
+    }
+    check_picks(packages, picks)?
+    let text = clean(args.message ?? "")
+    if text.is_empty() && !args.empty { fail Error { message: "the text is empty; say what changed, for the people who use ${picks[0].name}" } }
+    let bumps = [(pick.name.clone(), pick.bump ?? continue) for pick in picks]
+    ChangeState { file: write_change(repo, render_change(bumps, text))?, packages: picks, text }
+}
+
+/// The packages of the options, or else the only one, or the one of the folder `start`. Empty if
+/// none of that says which one.
+priv fn given_picks(packages: Vec<Package>, repo: Repo, start: str, args: AddArgs) -> Vec<Pick> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !args.packages.is_empty() { return [Pick { name: pick.name.clone(), bump: if pick.bump.is_some() { pick.bump } else { args.bump } } for pick in args.packages] }
+    let all = releasable(packages)
+    let dir = "${std.path.relative(repo.dir, std.sys.Fs.resolve(start)?)}/"
+    // The inner one of two packages is the later one.
+    let inside = [i for i in all if !packages[i].dir.is_empty() && dir.starts_with("${packages[i].dir}/")]
+    let only = if all.len() == 1 { all } else { inside }
+    if only.is_empty() { [] } else { [Pick { name: packages[only[only.len() - 1]].name.clone(), bump: args.bump }] }
+}
+
+/// The packages that can have a release.
+priv fn releasable(packages: Vec<Package>) -> Vec<u64> { [i for i in 0..packages.len() if packages[i].version.is_some()] }
+
+/// Fails if one change can't be for all these packages.
+priv fn check_picks(packages: Vec<Package>, picks: Vec<Pick>) fails { Error } {
+    let known = std.text.join([packages[i].name.clone() for i in releasable(packages)], ", ")
+    let seen: Vec<u64> = []
+    for pick in picks {
+        let i = index_of(packages, pick.name) ?? fail Error { message: "there is no package \"${pick.name}\"; use one of $known" }
+        if packages[i].version.is_none() { fail Error { message: "the package ${pick.name} has no version, so it gets no release; use one of $known" } }
+        if seen.contains(i) { fail Error { message: "the package ${pick.name} is there twice; name it once" } }
+        seen.push(i)
+    }
+    if seen.any({ i => packages[i].ignored }) && !seen.all({ i => packages[i].ignored }) {
+        fail Error { message: "$SETTINGS ignores some of these packages; run toetag add once for them, and once for the others" }
+    }
+}
+
+priv fn enter_pre(repo: Repo, name: str) -> PreState needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let files = read_files(repo)?
+    let pre: Pre = if files.pre is .Some(source) { read_json(PRE, source)? } else { Pre { tag: "" } }
+    pre.tag = name.clone()
+    pre.exit = false
+    files.pre = .Some(render_pre(pre))
+    // Fails if the name is not valid, or if it is lower than the one of a version now.
+    for package in plan(files)?.packages {
+        let version = package.version.clone() ?? continue
+        if is_prerelease(package) && next_version(version, .Patch, .Some(name.clone()))? <= version {
+            fail Error { message: "${package.name} has $version, and versions with $name would be lower; choose a name that comes later in the alphabet" }
+        }
+    }
+    let _ = parse_tag(name, 0)?
+    if !has_folder(repo)? { std.sys.Fs.make_dir_all(std.path.join(repo.dir, ".toetag"))? }
+    write_file(repo, PRE, files.pre, .None)?
+    PreState { pre: .Some(name.clone()) }
+}
+
+priv fn exit_pre(repo: Repo) -> PreState needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let files = read_files(repo)?
+    let source = files.pre ?? fail Error { message: "there are no pre-releases to end; toetag pre enter starts them" }
+    let pre: Pre = read_json(PRE, source)?
+    pre.exit = true
+    // Without a pre-release, there is nothing to turn into a stable one.
+    let is_done = pre.used.is_empty() && !parse_packages(files)?.any(is_prerelease)
+    write_file(repo, PRE, if is_done { .None } else { .Some(render_pre(pre)) }, .None)?
+    PreState { pre: .None }
+}
+
+/// The changelog sections of a version, a tag or a package. `.None` is the current version.
+priv fn notes(repo: Repo, of: Option<str>) -> Answer needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let packages = read_packages(repo)?
+    if packages.all({ package => package.files.changelog.is_none() }) {
+        fail Error { message: "there is no CHANGELOG.md; toetag version creates it" }
+    }
+    let notes: Vec<Note> = []
+    for package in packages {
+        let current = package.version.clone() ?? continue
+        let wanted = of.clone() ?? current.to_str()
+        let is_named = wanted == package.name || wanted.starts_with("${package.name}-v")
+        let version = if wanted == package.name { current.to_str() } else {
+            wanted.strip_prefix("${package.name}-v") ?? wanted.strip_prefix("v") ?? wanted
+        }
+        if package.ignored && !is_named { continue }
+        let text = section_text(package.files.changelog ?? "", version) ?? continue
+        let note = Note { name: package.name.clone(), version, text }
+        if is_named || !repo.workspace { return .Notes { state: NotesState { notes: [note] }, has_names: false } }
+        notes.push(note)
+    }
+    if notes.is_empty() { fail Error { message: "CHANGELOG.md has no section for \"${of ?? "the current version"}\"; use a version that it has, such as toetag notes 0.0.1" } }
+    .Notes { state: NotesState { notes }, has_names: true }
+}

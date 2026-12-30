@@ -1,0 +1,123 @@
+/// The commands and their options. `toetag mcp` takes the same options as arguments of its tools,
+/// so the comments on them are also for models.
+namespace toetag
+
+/// Versions and changelogs for Blood packages
+// A program can't read `package.blood`, so `.github/set-version.sh` changes the version here.
+@derive(cli.Command)
+@cli.Command(name: "toetag", version: "toetag 0.0.0", after_help: "Each branch adds a change file. A release uses all of them:\n\n  toetag add --bump patch --message \"Fix the crash on empty input.\"\n  toetag version\n  git add --all && git commit --message \"Release 0.0.2\"\n  toetag tag\n  git push --follow-tags\n\nThe answer goes to standard output. Hints and errors go to standard error, or with --json as {\"error\":{\"message\":\"...\"}} to standard output.\n\nExit codes:\n  0  It worked\n  1  It did not work, or status --since found no change file. The message says what to do\n  2  The command or its options are wrong")
+pub struct Args {
+    /// Print one line of JSON, for scripts and agents
+    json: bool
+    /// When to use colors. NO_COLOR turns them off too
+    @cli.Command(value_name: "WHEN")
+    color: std.sys.ColorMode = .Auto
+    command: Command
+}
+
+@derive(cli.Command)
+pub enum Command {
+    @cli.Command(help: "Describe a change in a new file in .toetag/. In a terminal, asks for what is missing\n\nFor example:\ntoetag add --bump patch --message \"Fix the crash on empty input.\"\ntoetag add --package core:minor --package cli:patch --message \"Add a cache.\"")
+    Add(AddArgs)
+    @cli.Command(help: "Show the waiting changes and the next version\n\nFor example:\ntoetag status\ntoetag status --since origin/main")
+    Status(StatusArgs)
+    @cli.Command(help: "Set the next version, update CHANGELOG.md and delete the used files\n\nFor example:\ntoetag version --dry-run")
+    Version(VersionArgs)
+    @cli.Command(help: "Create the Git tag of the current version, without a push\n\nFor example:\ntoetag tag && git push --follow-tags")
+    Tag(TagArgs)
+    @cli.Command(help: "Print the changelog of a version\n\nFor example:\ntoetag notes v0.0.2")
+    Notes(NotesArgs)
+    @cli.Command(help: "Start or end pre-releases, such as 1.0.0-rc.0\n\nFor example:\ntoetag pre enter rc")
+    Pre { command: PreCommand }
+    @cli.Command(help: "Let an agent use these commands through MCP, on standard input and output\n\nFor example:\nclaude mcp add toetag -- toetag mcp")
+    Mcp
+    @cli.Command(help: "Replace this program with the latest release")
+    Upgrade
+}
+
+@derive(cli.Command)
+pub enum PreCommand {
+    @cli.Command(help: "Make pre-releases from now on\n\nFor example:\ntoetag pre enter rc")
+    Enter(EnterArgs)
+    @cli.Command(help: "Make the next release a stable one\n\nFor example:\ntoetag pre exit")
+    Exit
+}
+
+/// A package, and how far the change raises its version.
+@derive(Eq, Show, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct Pick {
+    name: str
+    /// Without it, the package gets the bump of the whole change.
+    bump: Option<Bump> = .None
+}
+
+impl cli.Value for Pick {
+    fn kind() -> cli.Kind { .One }
+
+    /// Reads `core` or `core:minor`.
+    fn read(move texts: Vec<str>) -> Pick fails { cli.ValueError } {
+        let parts = texts[texts.len() - 1].split_once(":") ?? return Pick { name: texts[texts.len() - 1].clone(), bump: .None }
+        Pick { name: parts.before, bump: .Some(Bump.parse(parts.after)?) }
+    }
+
+    fn choices() -> Vec<str> { [] }
+}
+
+@derive(cli.Command, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct AddArgs {
+    /// A package that changes, in a workspace. Can be used more than once, each time with its own bump
+    @cli.Command(short: "p", long: "package", value_name: "NAME[:BUMP]", conflicts: "empty")
+    packages: Vec<Pick> = []
+    /// How far the change raises the version of each package without a bump of its own
+    @cli.Command(short: "b")
+    bump: Option<Bump> = .None
+    /// The text for the changelog, in Markdown. It says what changes for the people who use the package
+    @cli.Command(short: "m", value_name: "TEXT")
+    message: Option<str> = .None
+    /// Say that the change needs no release
+    @cli.Command(conflicts: "bump")
+    empty: bool = false
+}
+
+@derive(cli.Command, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct StatusArgs {
+    /// Fail if this branch has changes since REF, but no new file in .toetag/ and no new version
+    @cli.Command(value_name: "REF")
+    since: Option<str> = .None
+}
+
+@derive(Copy, cli.Command, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct VersionArgs {
+    /// Change nothing, and show what a release would do
+    dry_run: bool = false
+}
+
+@derive(Copy, cli.Command, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct TagArgs {
+    /// Create nothing, and show which tags are missing
+    dry_run: bool = false
+    /// Only print the tags of the current versions, even if changes wait
+    @cli.Command(conflicts: "dry_run")
+    list: bool = false
+}
+
+@derive(cli.Command, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct NotesArgs {
+    /// A version, a tag or a package. Without it, the current version
+    @cli.Command(positional: true, value_name: "VERSION")
+    of: Option<str> = .None
+}
+
+@derive(cli.Command, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct EnterArgs {
+    /// The name in the versions, such as alpha, beta, rc or next
+    @cli.Command(positional: true)
+    name: str
+}

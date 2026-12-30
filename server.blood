@@ -1,0 +1,72 @@
+/// `toetag mcp`: the commands as tools for agents.
+namespace toetag
+
+const INSTRUCTIONS: str = "Versions and changelogs for the Blood packages in this repo. When you finished a change that users can notice, call add. It writes a file in .toetag/ that belongs into the same commit. If the change needs no release, call add with empty. status shows what waits. Call version, tag, pre_enter and pre_exit only if the user wants a release: version changes files, and tag creates Git tags, but nothing here pushes."
+
+/// Serves the tools until the client ends the input. They work only in the repo of the folder `start`.
+priv fn serve(start: str) needs { System, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if std.sys.Stdio.is_tty(0) { fail Error { message: "an agent starts this server; for example, run claude mcp add toetag -- toetag mcp" } }
+    let folder = std.sys.Fs.resolve(start)?
+    try {
+        let config = mcp.Session.Config.new("toetag", cli.describe<Args>("toetag").version.replace("toetag ", ""))
+        config.instructions = .Some(INSTRUCTIONS)
+        let session = mcp.Session.new(move config, mcp.Catalog.new(tools: tools()?)?)?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            if event is .CallTool(call) { let _ = session.reply_tool(call.id, call_tool(call, folder)) }
+        }
+    } catch {
+        mcp.Error { message, .. } => fail Error { message: "$message; this is a bug in toetag" },
+        mcp.stdio.Error { message, .. } => fail Error { message: "$message; start the server again" },
+    }
+}
+
+/// The answer is the same JSON that the command prints with `--json`.
+priv fn call_tool(call: mcp.Tool.Call, start: str) -> mcp.Tool.Result needs { System } {
+    try {
+        let json = json_of(answer(command_of(call)?, start)?)
+        mcp.Tool.Result { content: [.Text(json.clone())], structured: .Some(mcp.JsonObject.parse(json)?) }
+    } catch {
+        std.sys.IoError { kind, path } => mcp.Tool.Result.error("${std.sys.io(kind, path)}${remedy(kind)}"),
+        Error { message } => mcp.Tool.Result.error(message),
+        mcp.Error { message, .. } => mcp.Tool.Result.error(message),
+    }
+}
+
+/// The command of a call. `mcp` refuses names that are not in the catalog.
+priv fn command_of(call: mcp.Tool.Call) -> Command fails { Error } {
+    match call.name {
+        "add" => .Add(arguments<AddArgs>(call)?),
+        "status" => .Status(arguments<StatusArgs>(call)?),
+        "version" => .Version(arguments<VersionArgs>(call)?),
+        "tag" => .Tag(arguments<TagArgs>(call)?),
+        "notes" => .Notes(arguments<NotesArgs>(call)?),
+        "pre_enter" => .Pre { command: .Enter(arguments<EnterArgs>(call)?) },
+        _ => .Pre { command: .Exit },
+    }
+}
+
+priv fn arguments<T: std.Json>(call: mcp.Tool.Call) -> T fails { Error } {
+    try { call.decode<T>()? } catch { e => fail Error { message: "the arguments are not valid: ${e.format_in(call.arguments_raw)}; see the schema of the tool" } }
+}
+
+priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
+    let reads = mcp.Tool.Annotations { read_only_hint: .Some(true), open_world_hint: .Some(false) }
+    let writes = mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), open_world_hint: .Some(false) }
+    let deletes = mcp.Tool.Annotations { destructive_hint: .Some(true), ..writes.clone() }
+    [
+        tool("add", "Describe a change", "Writes a change file in .toetag/. The next release raises the version with it, and puts its text into the changelog.", move schema_of<AddArgs>()?, writes),
+        tool("status", "Show the waiting changes", "Answers the packages with their versions, the next versions, and the changes that wait for a release.", move schema_of<StatusArgs>()?, reads),
+        tool("version", "Make a release in the files", "Sets the next versions, updates each CHANGELOG.md and the install lines in README.md, and deletes the change files. With dry_run, only answers what it would do.", move schema_of<VersionArgs>()?, deletes),
+        tool("tag", "Create the tags", "Creates the missing Git tags of the current versions, without a push. Commit the files of version first. With dry_run or list, only answers which tags there are.", schema_of<TagArgs>()?, writes),
+        tool("notes", "Show the changelog of a version", "Answers the text of a version from CHANGELOG.md.", move schema_of<NotesArgs>()?, reads),
+        tool("pre_enter", "Start pre-releases", "From now on, version makes pre-releases such as 1.2.3-rc.0.", move schema_of<EnterArgs>()?, writes),
+        tool("pre_exit", "End pre-releases", "The next version is a stable release with all changes of the pre-releases.", move mcp.Schema.empty_object(), writes),
+    ]
+}
+
+priv fn schema_of<T: std.JsonSchema>() -> mcp.Schema fails { mcp.Error } { mcp.Schema.from_value(T.json_schema())? }
+
+priv fn tool(name: str, title: str, description: str, move schema: mcp.Schema, hints: mcp.Tool.Annotations) -> mcp.Tool {
+    mcp.Tool.new(name.clone(), description.clone(), move schema).with_title(title.clone()).with_annotations(hints.clone())
+}

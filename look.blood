@@ -1,0 +1,35 @@
+/// Colors and marks for a terminal.
+namespace toetag
+
+/// How text looks on one output. Each color also has a word or a mark, so nothing is lost without it.
+@derive(Copy)
+pub struct Look { has_color: bool = false, has_marks: bool = false }
+
+const STRONG: str = "1"
+const QUIET: str = "2"
+const BAD: str = "31"
+const GOOD: str = "32"
+const WARNING: str = "33"
+const ACCENT: str = "36"
+
+/// The look of standard output (1) or standard error (2).
+priv fn look_for(output: i32, mode: std.sys.ColorMode) -> Look needs { std.sys.Env, std.sys.Stdio } {
+    let is_terminal = std.sys.Stdio.is_tty(output)
+    let has_color = match mode {
+        .Always => true,
+        .Never => false,
+        .Auto => is_terminal && std.sys.Env.var_non_empty("NO_COLOR").is_none() && std.sys.Env.var("TERM") != .Some("dumb"),
+    }
+    Look { has_color, has_marks: is_terminal }
+}
+
+pub fn Look.paint(look: Look, style: str, text: str) -> str {
+    if look.has_color && !style.is_empty() && !text.is_empty() { "\u{1b}[${style}m$text\u{1b}[0m" } else { text.clone() }
+}
+
+/// `mark` in front of a line in a terminal, or else `word`.
+pub fn Look.mark(look: Look, style: str, mark: str, word: str = "") -> str { if look.has_marks { "${look.paint(style, mark)} " } else { word.clone() } }
+
+/// `line` for a terminal or the log of a workflow. A stranger can write the texts and file names in
+/// a repo, and GitHub Actions takes `##[` anywhere in a line for a command.
+priv fn visible(line: str) -> str { line.escape_term_hazards().replace("##[", "## [") }
