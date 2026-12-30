@@ -51,16 +51,16 @@ install_toetag() {
 
 # A text for GitHub, which takes only 65,536 characters in a pull request and 125,000 in a release.
 write_notes() {
-	local tag=$1 limit=$2 file=$3
+	local tag=$1 limit=$2 file=$temp/notes.md
 	"$program" notes "$tag" >"$file"
 	if [ "$(wc -c <"$file")" -gt "$limit" ]; then
 		printf 'The text is too long for this page. See CHANGELOG.md at %s.\n' "$tag" >"$file"
 	fi
 }
 
-# Creates one signed commit on `branch` with all changes in the checkout, on top of the current commit.
+# Creates one commit on `branch` with all changes in the checkout, on top of the current commit.
 commit_changes() {
-	local branch=$1 title=$2
+	local title=$1
 	local mode status path tree commit old answer
 	git add --all
 	tree=$(git write-tree)
@@ -78,14 +78,14 @@ commit_changes() {
 			git cat-file blob ":$path" >"$temp/blob"
 			jq -n --arg path "$path" --arg mode "$mode" --rawfile content "$temp/blob" '{$path, $mode, type: "blob", $content}'
 		fi
-	done < <(git diff --cached --raw --no-renames --no-abbrev -z HEAD) |
+	done < <(git diff --cached --raw --no-renames -z HEAD) |
 		jq -s --arg base "$(git rev-parse "$head^{tree}")" '{base_tree: $base, tree: .}' >"$temp/tree.json"
 
 	# The API takes only text files, so make sure that nothing changed on the way.
 	answer=$(github_with contents api "$repo/git/trees" --input "$temp/tree.json" --jq .sha)
 	[ "$answer" = "$tree" ] ||
 		die 'GitHub got other files than toetag wrote; the version script can only change text files'
-	# Without an author, GitHub signs the commit for the owner of the token.
+	# Without an author, GitHub signs the commit if the token is from an app, such as the one of a workflow.
 	commit=$(github_with contents api "$repo/git/commits" -f "message=$title" -f "tree=$tree" -f "parents[]=$head" --jq .sha)
 	# In one step, because GitHub closes a pull request without a commit.
 	if [ -n "$old" ]; then
@@ -107,16 +107,17 @@ find_pull_request() {
 }
 
 open_pull_request() {
-	local title body=$temp/body.md number tag
+	local title body=$temp/body.md limit=60000 number tag
 	title="Release ${tags// /, }"
-	[ ${#title} -le 200 ] || title='Release the next versions'
-	commit_changes "$branch" "$title"
+	# GitHub takes at most 256 characters in a title.
+	[ ${#title} -le 256 ] || title='Release the next versions'
+	commit_changes "$title"
 
 	# shellcheck disable=SC2016 # The backticks are Markdown.
 	printf 'Merge this pull request to release `%s`. Until then, each new change on `%s` updates it.\n' "${tags// /\`, \`}" "$GITHUB_REF_NAME" >"$body"
 	for tag in $tags; do
-		write_notes "$tag" 60000 "$temp/notes.md"
-		if [ $(($(wc -c <"$body") + $(wc -c <"$temp/notes.md"))) -gt 60000 ]; then
+		write_notes "$tag" "$limit"
+		if [ $(($(wc -c <"$body") + $(wc -c <"$temp/notes.md"))) -gt "$limit" ]; then
 			printf '\nThe rest of the text is too long for this page. See the changed files.\n' >>"$body"
 			break
 		fi
@@ -161,9 +162,9 @@ create_release() {
 	local tag=$1 options=(--target "$head") draft drafts highest
 	if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then options+=(--verify-tag); fi
 	# GitHub shows the release that came last as the latest one, also if it has a lower version.
-	highest=$({ git tag --list "${tag%v*}v*" | grep -xE "${tag%v*}v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}" || true; echo "$tag"; } | sort -V | tail -n 1)
+	highest=$({ git tag --list "${tag%v*}v*" | sed -nE "/^${tag%v*}v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$/p" && echo "$tag"; } | sort -V | tail -n 1)
 	if [[ $tag =~ v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
-		options+=(--prerelease --latest=false)
+		options+=(--prerelease)
 	elif [ "$highest" != "$tag" ]; then
 		options+=(--latest=false)
 	fi
@@ -172,7 +173,7 @@ create_release() {
 	for draft in $drafts; do
 		github api -X DELETE "$repo/releases/$draft" --silent
 	done
-	write_notes "$tag" 120000 "$temp/notes.md"
+	write_notes "$tag" 120000
 	# With files, `gh` makes a draft, uploads them, and then makes the release public.
 	if github release create "$tag" --title "$tag" --notes-file "$temp/notes.md" "${options[@]}" ${files[@]+"${files[@]}"}; then
 		say "created the release $tag"
@@ -191,18 +192,20 @@ find_files() {
 		[ -n "$line" ] || continue
 		# The repo has files too, if the job has no checkout of its own.
 		if [[ $line == /* ]]; then places=("$line"); else places=("$GITHUB_WORKSPACE/$line" "$checkout/$line"); fi
-		compgen -G "${places[0]}" >>"$temp/files" || compgen -G "${places[${#places[@]} - 1]}" >>"$temp/files" || die "there is no file $line for the release"
+		for path in "${places[@]}"; do compgen -G "$path" >>"$temp/files" && continue 2; done
+		die "there is no file $line for the release"
 	done <<<"$1"
 	# Two patterns can find the same file.
+	sort -u -o "$temp/files" "$temp/files"
 	while IFS= read -r path; do
 		# For `gh`, a label comes behind it.
 		[[ $path != *'#'* ]] || die "the file $path for the release has a # in its name; rename it"
 		files+=("$path")
-	done < <(sort -u "$temp/files")
+	done <"$temp/files"
 }
 
 check_pull_request() {
-	if [ "${PULL_REQUEST_AUTHOR:-}" = 'dependabot[bot]' ]; then
+	if [ "$PULL_REQUEST_AUTHOR" = 'dependabot[bot]' ]; then
 		say 'a pull request of Dependabot needs no change file'
 		return
 	fi
@@ -216,6 +219,8 @@ release() {
 	branch=toetag/release-$GITHUB_REF_NAME
 
 	local before after tag at
+	# This fails if packages with one shared tag have different versions. The next command makes them
+	# equal, or it fails too and says why.
 	before=$("$program" tag --list 2>/dev/null) || before=
 	"$program" version
 	after=$("$program" tag --list)
@@ -230,7 +235,7 @@ release() {
 			return
 		fi
 		if [ -n "$INPUT_VERSION_SCRIPT" ]; then bash -euo pipefail -c "$INPUT_VERSION_SCRIPT"; fi
-		tags=$(new_words "$after" "$before")
+		tags=$(grep -vxF -- "$before" <<<"$after" | paste -sd ' ' -)
 		open_pull_request
 		output next version
 		output tags "$tags"
@@ -240,7 +245,7 @@ release() {
 	tags=
 	for tag in $after; do
 		has_release "$tag" && continue
-		at=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)
+		at=$(git rev-parse --verify --quiet "refs/tags/$tag^{}" || true)
 		[ -z "$at" ] || [ "$at" = "$head" ] || die "the tag $tag is on another commit and has no GitHub release; create it with: gh release create $tag --verify-tag --notes \"\$(toetag notes $tag)\""
 		tags="$tags $tag"
 	done
@@ -266,15 +271,7 @@ release() {
 	fi
 }
 
-# The lines of the first text that are not in the second one, with spaces between them.
-new_words() {
-	local word words=
-	for word in $1; do grep -qxF -- "$word" <<<"$2" || words="$words $word"; done
-	printf '%s' "${words# }"
-}
-
 clean_up() {
-	cd /
 	rm -rf "$temp" "$checkout"
 }
 
@@ -282,7 +279,7 @@ checkout=$GITHUB_WORKSPACE/.toetag-checkout
 temp=$(mktemp -d "$RUNNER_TEMP/toetag-XXXXXX")
 trap clean_up EXIT
 # Without this, `gh` could send the token of another server to github.com.
-[ "${GITHUB_SERVER_URL:-https://github.com}" = https://github.com ] || die 'this action works only on github.com'
+[ "$GITHUB_SERVER_URL" = https://github.com ] || die 'this action works only on github.com'
 cd "$GITHUB_WORKSPACE"
 install_toetag
 [ "$CHECKOUT_RESULT" = success ] && [ -e "$checkout/.git" ] ||
@@ -292,7 +289,7 @@ cd "$checkout"
 
 case $GITHUB_EVENT_NAME in
 pull_request) check_pull_request ;;
-push | schedule | workflow_dispatch) release ;;
+push | workflow_dispatch) release ;;
 merge_group) say 'nothing to do: each pull request in the queue had its own check' ;;
 # `pull_request_target` would run with the rights of the repo on the files of a stranger.
 *) die "this action does not support the event $GITHUB_EVENT_NAME; use pull_request and push" ;;

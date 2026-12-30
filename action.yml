@@ -24,7 +24,7 @@ outputs:
     description: "`version` if there is a release pull request, `release` if a release is due or was created, or else `nothing`. Empty for a pull request."
     value: ${{ steps.toetag.outputs.next }}
   tags:
-    description: The tags for `next`, with spaces between them. For `version`, they do not exist yet.
+    description: The tags for `next`, with spaces between them. They exist for sure only if `next` is `release` and the input `release` is true.
     value: ${{ steps.toetag.outputs.tags }}
 runs:
   using: composite

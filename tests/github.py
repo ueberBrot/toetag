@@ -12,15 +12,8 @@ REPO = "/repos/me/demo"
 BOT = {"login": "github-actions[bot]"}
 
 
-def git(*args, data=None):
-    run = subprocess.run(["git", "-C", GIT, *args], input=data, capture_output=True)
-    if run.returncode:
-        raise Refused(422, run.stderr.decode())
-    return run.stdout.decode().strip()
-
-
-class Refused(Exception):
-    pass
+def git(*args, data=None, env=None):
+    return subprocess.run(["git", "-C", GIT, *args], input=data, stdout=subprocess.PIPE, check=True, env=env).stdout.decode().strip()
 
 
 def load():
@@ -37,20 +30,15 @@ def answer(method, path, query, body, state):
         return state["next"]
 
     if path == f"{REPO}/git/trees" and method == "POST":
-        lines = [line for line in git("ls-tree", "-r", body["base_tree"]).splitlines()]
-        files = {line.split("\t", 1)[1]: line.split("\t", 1)[0] for line in lines}
+        index = {**os.environ, "GIT_INDEX_FILE": STATE + ".index"}
+        git("read-tree", body["base_tree"], env=index)
         for entry in body["tree"]:
             if entry.get("sha", "") is None:
-                del files[entry["path"]]
+                line = "0 " + "0" * 40
             else:
-                blob = git("hash-object", "-w", "--stdin", data=entry["content"].encode())
-                files[entry["path"]] = f"{entry['mode']} blob {blob}"
-        index = {**os.environ, "GIT_INDEX_FILE": STATE + ".index"}
-        if os.path.exists(STATE + ".index"):
-            os.remove(STATE + ".index")
-        data = "".join(f"{meta.replace(' blob', '')}\t{name}\n" for name, meta in files.items())
-        subprocess.run(["git", "-C", GIT, "update-index", "--add", "--index-info"], input=data.encode(), env=index, check=True)
-        return 201, {"sha": subprocess.run(["git", "-C", GIT, "write-tree"], env=index, check=True, capture_output=True).stdout.decode().strip()}
+                line = f"{entry['mode']} {git('hash-object', '-w', '--stdin', data=entry['content'].encode())}"
+            git("update-index", "-z", "--index-info", data=f"{line}\t{entry['path']}\0".encode(), env=index)
+        return 201, {"sha": git("write-tree", env=index)}
     if path == f"{REPO}/git/commits" and method == "POST":
         assert "author" not in body and "committer" not in body, "then GitHub would not sign it"
         parents = [word for parent in body["parents"] for word in ("-p", parent)]
@@ -120,7 +108,7 @@ def answer(method, path, query, body, state):
         publish(release)
         return 200, release
     if path == "/graphql":
-        return 200, {"data": {"repository": {"ref": {"id": "x"} if git("tag", "--list", body["variables"].get("tagName", "?").replace("refs/tags/", "")) else None}}}
+        return 200, {"data": {"repository": {"ref": {"id": "x"} if git("tag", "--list", body["variables"]["tagName"].removeprefix("refs/tags/")) else None}}}
     return 404, {"message": f"the test does not know {method} {path}"}
 
 
@@ -158,8 +146,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 code, reply = int(fail.split()[2]), {"message": "Resource not accessible by integration" if fail.endswith("403") else "Failed"}
             else:
                 code, reply = answer("GET" if self.command == "HEAD" else self.command, url.path, dict(urllib.parse.parse_qsl(url.query)), body, state)
-        except Refused as error:
-            code, reply = error.args[0], {"message": error.args[1]}
         except Exception as error:
             code, reply = 500, {"message": f"the test server failed: {error!r}"}
         with open(STATE, "w") as file:
