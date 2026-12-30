@@ -43,7 +43,7 @@ priv fn snapshot() -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoErr
     all
 }
 
-priv fn command(args: Args) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn command(args: Args) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     try { run(args, "/repo")?; "ok" } catch {
         std.sys.IoError { kind, path } => "io: ${std.sys.io(kind, path)}",
         e => e.message,
@@ -145,16 +145,15 @@ test "a release that fails at any file changes nothing" {
         provide { std.sys.MemFs } {
             write_demo(Files { packages: [Source { changelog: .None, ..demo() }], ..demo_files([("a.md", PATCH), ("b.md", MINOR)]) })?
             let before = snapshot()?
-            let result = provide { FailAt(n, std.u64.MAX), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
+            let result = provide { FailAt(n, std.u64.MAX), std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } { command(.Version) }
             if result == "ok" { break }
             assert result.starts_with("io: ") && result.ends_with(": Permission denied")
             assert snapshot()? == before
             failures += 1
         }
     }
-    // Five steps for the changelog, three each for the two other files, two deleted files, and one
-    // for their folder.
-    assert failures == 14
+    // Five steps for each of the three files, two deleted files, and one for their folder.
+    assert failures == 18
 }
 
 test "a release that stops halfway is not released again" {
@@ -174,7 +173,7 @@ test "a release that stops halfway is not released again" {
 }
 
 test "the changelog and a change file that comes back wait for the disk" {
-    let files: Vec<(str, u64)> = [("CHANGELOG.md", 5), (".toetag/new.md", 5), ("README.md", 3)]
+    let files: Vec<(str, u64)> = [("CHANGELOG.md", 5), (".toetag/new.md", 5), ("README.md", 5)]
     for (name, want) in files {
         let steps: u64 = 0
         for n in 0..10 {
@@ -187,6 +186,34 @@ test "the changelog and a change file that comes back wait for the disk" {
         }
         // Two of five steps wait for the disk: one for the file, one for its folder.
         assert steps == want
+        provide { std.sys.MemFs } {
+            write_demo(demo_files([]))?
+            let folder = if name.starts_with(".toetag") { "/repo/.toetag" } else { "/repo" }
+            provide { OnlySync(folder, name != "README.md") } { write_file(find_repo("/repo")?, name, .Some("x"), .None)? }
+        }
+    }
+}
+
+/// Fails for each other folder or way to wait for the disk.
+priv layer OnlySync(folder: str, is_stable: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        if how is .Stable != is_stable { fail std.sys.io(.Denied, "sync") }
+        std.sys.Fs.sync(fd, how)?
+    }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        if dir != std.path.OsPath.from_str(folder) { fail std.sys.io(.Denied, "sync") }
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    ..
+}
+
+test "a changelog that would be too big changes nothing" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } {
+        let old = "## 0.0.1\n\n${"x".repeat(MAX_FILE - 40)}\n"
+        write_demo(Files { packages: [Source { changelog: .Some(old), ..demo() }], changes: [("a.md", PATCH)] })?
+        let before = snapshot()?
+        assert command(.Version) == "CHANGELOG.md would be too big; toetag reads files up to 16 MiB, so move old versions to another file"
+        assert snapshot()? == before
     }
 }
 
@@ -205,14 +232,20 @@ test "a workspace release that fails or stops releases nothing twice" {
             files = applied(files, plan(files)?.edits)
             files.pre = .Some((files.pre ?? "").replace("false", "true"))
         }
+        let done = provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } {
+            write_demo(files)?
+            assert command(.Version) == "ok"
+            snapshot()?
+        }
         for n in 0..60 {
             for stop in [n + 1, n + 4, n + 9, std.u64.MAX] {
                 provide { std.sys.MemFs } {
                     write_demo(files)?
                     let before = snapshot()?
-                    let result = provide { FailAt(n, stop), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
+                    let result = provide { FailAt(n, stop), std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } { command(.Version) }
                     if result == "ok" { continue }
-                    if snapshot()? == before { continue }
+                    // Nothing happened, or only the last wait for the disk failed.
+                    if snapshot()? == before || snapshot()? == done { continue }
                     assert stop < std.u64.MAX
                     assert plan_error(read_files(find_repo("/repo")?)?).contains("; if toetag version was stopped, restore the files with git (")
                     halfway += 1
@@ -230,7 +263,7 @@ test "an undo that stops halfway loses no change" {
             provide { std.sys.MemFs } {
                 write_demo(Files { packages: [Source { readme: .None, ..demo() }], ..demo_files([("a.md", PATCH), ("b.md", MINOR)]) })?
                 let before = snapshot()?
-                provide { FailAt(n, stop), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
+                provide { FailAt(n, stop), std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } { command(.Version) }
                 if snapshot()? == before { continue }
                 assert plan_error(read_files(find_repo("/repo")?)?).starts_with("CHANGELOG.md has 0.1.0, but package.blood has 0.0.1;")
                 halfway += 1
@@ -258,7 +291,7 @@ test "a file that can't be restored does not stop the others" {
         let files = demo_files([("a.md", PATCH), ("b.md", MINOR)])
         write_demo(files)?
         let before = snapshot()?
-        let result = provide { Locked, std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
+        let result = provide { Locked, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } { command(.Version) }
         assert result == "/repo/.toetag/b.md: Permission denied; undoing the changes failed too, so restore these files with git: .toetag/a.md, CHANGELOG.md (CHANGELOG.md has the texts of deleted files that git does not know, and if it is new, delete it last)"
         std.sys.write_text("/repo/.toetag/a.md", PATCH)?
         std.sys.write_text("/repo/CHANGELOG.md", files.packages[0].changelog ?? "")?
@@ -269,7 +302,7 @@ test "a file that can't be restored does not stop the others" {
 test "an add that fails leaves no file" {
     provide { std.sys.MemFs } {
         write_demo(demo_files([]))?
-        let result = provide { FailAt(0, std.u64.MAX), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Add { bump: .None, message: .None, package: [], empty: true }) }
+        let result = provide { FailAt(0, std.u64.MAX), std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } { command(.Add { bump: .None, message: .None, package: [], empty: true }) }
         assert result.ends_with("Permission denied")
         assert std.sys.Fs.list("/repo/.toetag")?.is_empty()
     }
@@ -283,7 +316,7 @@ test "a release that the checks refuse changes nothing" {
         (Files { packages: [Source { manifest: "Package { name: \"demo\", version: \"0.0.1+a\" }", ..demo() }], ..demo_files([("a.md", PATCH)]) }, "package.blood has the version 0.0.1+a; toetag does not support the part from + on"),
     ]
     for (files, want) in bad {
-        provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test } {
+        provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } {
             write_demo(files)?
             let before = snapshot()?
             assert command(.Version) == want
@@ -296,7 +329,7 @@ test "add writes a file that a release can read" {
     verify.property(seed: 8, trials: 300) { mut t =>
         let text = draw_text(mut t)
         let want = clean(text)
-        provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test } {
+        provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } {
             try {
                 write_demo(demo_files([]))?
                 let result = command(.Add { bump: .Some(.Minor), message: .Some(text), package: [], empty: false })
@@ -309,7 +342,7 @@ test "add writes a file that a release can read" {
 }
 
 test "add takes an unused name" {
-    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([]))?
         // In memory, the random number is always 0.
         for _ in 0..70 { assert command(.Add { bump: .None, message: .None, package: [], empty: true }) == "ok" }
@@ -322,7 +355,7 @@ test "add takes an unused name" {
 test "add without a terminal says which option is missing" {
     let bump = "--bump is missing; add --bump patch, minor or major, or --empty for a change that needs no release"
     let message = "--message is missing; add --message with the text for the changelog"
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([]))?
         assert command(.Add { bump: .None, message: .None, package: [], empty: false }) == bump
         assert command(.Add { bump: .None, message: .Some("x"), package: [], empty: false }) == bump
@@ -339,7 +372,7 @@ test "add in a terminal asks for what is missing" {
         (.None, .Some("Fix a."), " patch \n", 1, ("patch", "Fix a.")),
     ]
     for (bump, message, answers, questions, want) in cases {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, OneLine } {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty, OneLine } {
             write_demo(demo_files([]))?
             std.sys.Stdio.Capture.set_tty(true)
             std.sys.Stdio.Capture.feed_text(answers)
@@ -349,7 +382,7 @@ test "add in a terminal asks for what is missing" {
             assert std.sys.Fs.read_text("/repo/.toetag/amber-acorn-arrives.md")? == "---\n\"demo\": ${want.0}\n---\n\n${want.1}\n"
         }
     }
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, OneLine } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty, OneLine } {
         write_demo(demo_files([]))?
         std.sys.Stdio.Capture.set_tty(true)
         assert command(.Add { bump: .None, message: .None, package: [], empty: false }) == "cancelled; nothing was written"
@@ -371,7 +404,7 @@ priv layer OneLine: std.sys.Stdio needs { std.sys.Stdio } {
 }
 
 test "status and version say what waits" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([("a.md", "---\ndemo: patch\n---\nFix \u{1b}[31ma.\nMore."), ("b\n.md", EMPTY)]))?
         assert command(.Status { since: .None }) == "ok"
         assert std.sys.Stdio.Capture.stdout_text()? == "demo 0.0.1 -> 0.0.2\n  patch  a.md  Fix \\x1b[31ma.\n  empty  b\\n.md\n"
@@ -387,7 +420,7 @@ test "status and version say what waits" {
 }
 
 test "notes prints one section" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([]))?
         for version in [Option<str>.None, .Some("0.0.1"), .Some("v0.0.1")] {
             std.sys.Stdio.Capture.clear_stdout()
@@ -401,7 +434,7 @@ test "notes prints one section" {
 }
 
 test "the package is found from a folder below it" {
-    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([]))?
         std.sys.Fs.make_dir_all("/repo/a/b")?
         assert find_repo("/repo/a/b")?.dir == "/repo"
@@ -446,7 +479,7 @@ priv fn members_error(member: str) -> str needs { std.sys.Fs } {
 
 test "add in a workspace needs to know the package" {
     let known = "use one of a, b"
-    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } {
         let files = demo_workspace()
         files.packages.push(member("tools", "", ""))
         write_demo(Files { changes: [], ..files })?
@@ -462,12 +495,12 @@ test "add in a workspace needs to know the package" {
         let bumps = [change.bumps.clone() for change in plan(read_files(find_repo("/repo")?)?)?.changes]
         assert bumps == [[("b", Bump.Patch), ("a", Bump.Patch)], [("a", Bump.Minor)]]
     }
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, OneLine } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty, OneLine } {
         write_demo(Files { changes: [], ..demo_workspace() })?
         std.sys.Stdio.Capture.set_tty(true)
         std.sys.Stdio.Capture.feed_text("b, a\nminor\npatch\nBoth.\n")
         assert command(.Add { bump: .None, message: .None, package: [], empty: false }) == "ok"
-        assert std.sys.Stdio.Capture.stdout_text()?.starts_with("Which packages? (a, b) Bump b 0.0.1 by patch, minor or major? Bump a 0.0.1 by patch, minor or major? What changed? created ")
+        assert std.sys.Stdio.Capture.stdout_text()?.starts_with("Which packages? (a, b) Bump b 0.0.1 by patch, minor or major? Bump a 0.0.1 by patch, minor or major? What changed, in one line? created ")
         assert std.sys.Fs.read_text("/repo/.toetag/amber-acorn-arrives.md")? == "---\n\"b\": minor\n\"a\": patch\n---\n\nBoth.\n"
         assert command(.Add { bump: .None, message: .None, package: [], empty: false }) == "cancelled; nothing was written"
         std.sys.Stdio.Capture.feed_text(" , \n")
@@ -475,10 +508,10 @@ test "add in a workspace needs to know the package" {
     }
 }
 
-priv fn enter(name: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } { command(.Pre { command: .Enter { name: name.clone() } }) }
+priv fn enter(name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } { command(.Pre { command: .Enter { name: name.clone() } }) }
 
 test "pre-releases start and end" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([]))?
         std.sys.Fs.remove_tree("/repo/.toetag")?
         assert command(.Pre { command: .Exit }) == "there are no pre-releases to end; toetag pre enter starts them"
@@ -509,7 +542,7 @@ test "pre-releases start and end" {
 }
 
 test "notes in a workspace name the packages" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty } {
         let files = Files { pre: .None, ..demo_workspace() }
         files.packages.push(member("c", "0.0.1", ""))
         write_demo(files)?
@@ -529,7 +562,7 @@ test "notes in a workspace name the packages" {
 }
 
 test "ignored packages stand apart in the commands" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty } {
         let files = Files { settings: .Some("{\"ignore\": [\"old\"]}"), pre: .None, ..demo_workspace() }
         files.packages.push(Source { changelog: .Some("## 0.1.0-dev\n\nOld.\n"), ..member("old", "0.1.0-dev", "") })
         write_demo(files)?
@@ -549,7 +582,7 @@ test "ignored packages stand apart in the commands" {
 }
 
 test "the end of the pre-releases counts for a version that was written by hand" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(Files { packages: [Source { manifest: "Package { name: \"demo\", version: \"0.1.0-rc.3\" }" }] })?
         assert enter("rc") == "ok" && command(.Pre { command: .Exit }) == "ok" && command(.Version) == "ok"
         assert std.sys.Fs.read_text("/repo/package.blood")?.contains("\"0.1.0\"")
@@ -558,7 +591,7 @@ test "the end of the pre-releases counts for a version that was written by hand"
         std.sys.Stdio.Capture.clear_stdout()
         assert command(.Notes { of: .None }) == "ok" && std.sys.Stdio.Capture.stdout_text()? == "$NO_CHANGES\n"
     }
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty } {
         let files = demo_workspace()
         for package in 0..2 { files.packages[package].changelog = .Some("## 0.0.1\n\n$NO_CHANGES\n") }
         write_demo(files)?
@@ -567,7 +600,7 @@ test "the end of the pre-releases counts for a version that was written by hand"
 }
 
 test "text from strangers can't control a terminal or a workflow" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([("a.md", "---\ndemo: patch\n---\n\u{1b}[31mred ##[error]x\n\n\tcode\n")]))?
         assert command(.Status { since: .None }) == "ok"
         assert std.sys.Stdio.Capture.stdout_text()?.ends_with("  a.md  \\x1b[31mred ## [error]x\n")
@@ -583,7 +616,7 @@ test "text from strangers can't control a terminal or a workflow" {
 }
 
 test "a release deletes what a stopped one left" {
-    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([("a.md", PATCH)]))?
         for name in [".CHANGELOG.md.blood-tmp-1-2", ".package.blood.blood-tmp-1", ".other.blood-tmp-1", ".README.md"] { std.sys.write_text("/repo/$name", "")? }
         std.sys.Fs.make_dir_all("/repo/.README.md.blood-tmp-1")?

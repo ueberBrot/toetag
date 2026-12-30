@@ -29,6 +29,8 @@ priv struct Plan {
     one_tag: bool
     /// What `toetag version` does to the files.
     edits: Vec<Edit>
+    /// What the user should look at after the release, or nothing.
+    note: str
 }
 
 const SETTINGS: str = ".toetag/config.json"
@@ -92,8 +94,9 @@ priv fn plan(files: Files) -> Plan fails { Error } {
     }
     // Only the settings decide, so that a new package does not change the form of the tags.
     let one_tag = !files.workspace || settings.fixed is .None && settings.linked.is_empty()
-    let edits = make_edits(files, packages, uses, bumps, released, one_tag)?
-    Plan { workspace: files.workspace, packages, changes: waiting, one_tag, edits }
+    let note = ""
+    let edits = make_edits(files, packages, uses, bumps, released, one_tag, mut note)?
+    Plan { workspace: files.workspace, packages, changes: waiting, one_tag, edits, note }
 }
 
 /// The packages in `files`, with the ones that the settings ignore.
@@ -199,7 +202,7 @@ priv fn raise_group(mut packages: Vec<Package>, bumps: Vec<Option<Bump>>, group:
 /// What a release does to the files. The changelogs come first and the versions last: if the user
 /// stops `toetag version`, the next run finds that they disagree, and releases no change twice.
 priv fn make_edits(
-    files: Files, packages: Vec<Package>, uses: Vec<Vec<u64>>, bumps: Vec<Option<Bump>>, released: Vec<Change>, one_tag: bool,
+    files: Files, packages: Vec<Package>, uses: Vec<Vec<u64>>, bumps: Vec<Option<Bump>>, released: Vec<Change>, one_tag: bool, mut note: str,
 ) -> Vec<Edit> fails { Error } {
     let edits: Vec<Edit> = []
     for i in 0..packages.len() {
@@ -219,7 +222,7 @@ priv fn make_edits(
     }
     let readmes = [(file_of(package.dir, "README.md"), package.files.readme.clone() ?? continue) for package in packages]
     if files.readme is .Some(text) { readmes.push(("README.md", text.clone())) }
-    let texts = update_readmes(readmes, packages, files.folder, one_tag)?
+    let texts = update_readmes(readmes, packages, files.folder, one_tag, mut note)?
     for i in 0..readmes.len() {
         let (path, old) = readmes[i].clone()
         if texts[i] != old { edits.push(Edit { path, old: .Some(old), new: .Some(texts[i].clone()) }) }

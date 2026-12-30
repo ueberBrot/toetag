@@ -58,6 +58,10 @@ test "a changelog must fit to package.blood" {
     ] {
         assert newest(source) == "CHANGELOG.md has the heading $title, which is not a version; toetag needs headings such as ## 0.0.1"
     }
+    for (source, title) in [("# demo\n\n### 0.0.1\n\nx\n\n### 0.0.0\n", "0.0.1"), ("# v1.0.0 (2026)\n", "v1.0.0 (2026)")] {
+        assert newest(source) == "CHANGELOG.md has the version $title in a heading that does not start with ##; toetag needs headings such as ## 0.0.1"
+    }
+    assert newest("# demo 0.0.1\n\n### Text\n") == "ok"
 }
 
 test "the notes of a version end at the next version" {
@@ -79,6 +83,15 @@ priv fn from_item(item: str) -> str {
     item[2..].clone().replace("\n  ", "\n")
 }
 
+test "the start of a text keeps its meaning" {
+    for (text, item) in [
+        ("[x] Add y.", "- \\[x] Add y."), ("[ ]", "- \\[ ]"), ("[X]\ty", "-   \\[X]\ty"), ("[x](y)", "- [x](y)"), ("[a] b", "- [a] b"), ("[x]", "- \\[x]"), ("[a]: b\n[x] c", "- [a]: b\n  \\[x] c"), ("a\n[x] b", "- a\n  [x] b"),
+        (" Fix a.", "- Fix a."), ("  - a\n    - b\n\n  - c", "-\n    - a\n      - b\n\n    - c"), ("    code", "-\n      code"), (" a\nb", "-\n   a\n  b"),
+    ] {
+        assert list_item(text) == item
+    }
+}
+
 test "each text survives the way into the changelog and back" {
     verify.property(seed: 5, trials: 5000) { mut t =>
         let texts = [clean(draw_text(mut t)) for _ in 0..1 + t.pick(3)].filter { text => !text.is_empty() }
@@ -90,20 +103,23 @@ test "each text survives the way into the changelog and back" {
         // The old sections stay byte for byte, and the new one has nothing but the changes.
         if !old.is_empty() && section_text(source, "0.0.1") != .Some("- a") { return false }
         if section_text(source, "0.0.2") != .Some(body) || sections(source).len() != if old.is_empty() { 1 } else { 2 } { return false }
-        texts.all { text => from_item(list_item(text)) == text }
+        texts.all { text => from_item(list_item(text)) == without_checkbox(without_indent(text)) }
     }
 }
 
+priv fn plain(html: str) -> str { html.replace("<li>\n", "<li>").replace("\n</", "</").replace("<p>  ", "<p>").replace("<p> ", "<p>") }
+
 test "a text means the same in the changelog as on its own" {
-    verify.property(seed: 6, trials: 5000) { mut t =>
+    verify.property(seed: 6, trials: 10_000) { mut t =>
         let text = clean(draw_text(mut t))
         // A tab means less in such an item, because its text starts in the third column.
         if list_item(text).starts_with("-\n") { text = text.replace("\t", "    ") }
         if text.is_empty() { return true }
         // `md` adds line ends around tags that mean nothing, and not always the same ones.
+        // Spaces in front of a paragraph mean nothing, but `md` keeps them before a tag.
         // The other items make each item a paragraph, as in the text on its own.
-        let html = md.to_html("${list_item(text)}\n\n- x\n\n- y\n").replace("<li>\n", "<li>").replace("\n</", "</")
-        let want = "<ul>\n<li>${md.to_html("$text\n")}</li>\n<li><p>x</p>\n</li>\n<li><p>y</p>\n</li>\n</ul>\n".replace("<li>\n", "<li>").replace("\n</", "</")
+        let html = plain(md.to_html("${list_item(text)}\n\n- x\n\n- y\n"))
+        let want = plain("<ul>\n<li>${md.to_html("$text\n")}</li>\n<li><p>x</p>\n</li>\n<li><p>y</p>\n</li>\n</ul>\n")
         t.show("html", html)
         t.show("want", want)
         html == want

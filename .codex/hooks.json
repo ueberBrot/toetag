@@ -6,7 +6,7 @@
           {
             "type": "command",
             "command": "root=$(git rev-parse --show-toplevel 2>/dev/null) && cd \"$root\" || exit 0; exec sh .agents/hooks/check-changes.sh",
-            "timeout": 120
+            "timeout": 300
           }
         ]
       }

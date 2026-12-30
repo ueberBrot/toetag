@@ -123,6 +123,9 @@ priv fn read_file(repo: Repo, name: str) -> Option<str> needs { std.sys.Fs } fai
 
 /// Makes all edits, or none of them if one fails.
 priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    for edit in edits {
+        if (edit.new ?? "").len() > MAX_FILE { fail Error { message: "${edit.path} would be too big; toetag reads files up to 16 MiB, so move old versions to another file" } }
+    }
     remove_leftovers(repo, edits)?
     // The undo needs the permissions of the files that are deleted.
     let modes: Vec<Option<u32>> = []
@@ -204,9 +207,9 @@ priv fn write_file(repo: Repo, name: str, text: Option<str>, mode: Option<u32>) 
     }
     // Waiting for the disk takes most of the time of a release, so only the files do it that must
     // be there before the next ones change: after a power loss, no text of a change is lost, and no
-    // change gets a second release.
+    // change gets a second release. For the others, it is enough that they are never empty.
     let is_last = name.ends_with("README.md") || name.ends_with("package.blood")
-    std.sys.AtomicFile.commit_with(move file, if is_last { .None } else { .Some(.Stable) })?
+    std.sys.AtomicFile.commit_with(move file, .Some(if is_last { .Ordered } else { .Stable }))?
 }
 
 /// Writes a change file with an unused name, and returns its path in the package.

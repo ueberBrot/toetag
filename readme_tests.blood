@@ -7,14 +7,14 @@ priv fn with_versions(dir: str, name: str, version: str, next: str) -> Package {
 }
 
 priv fn readme(text: str) -> str {
-    try { update_readmes([("README.md", text.clone())], [with_versions("", "demo", "0.1.0", "0.1.10")], "", true)?[0].clone() } catch { e => e.message }
+    try { update_readmes([("README.md", text.clone())], [with_versions("", "demo", "0.1.0", "0.1.10")], "", true, mut "")?[0].clone() } catch { e => e.message }
 }
 
 /// Two packages in the folders `lib/a` and `b`, with one tag for both or not.
 priv fn readme_of_two(text: str, one_tag: bool) -> str {
     let packages: Vec<Package> = [with_versions("lib/a", "a", "0.1.0", "0.1.1"), with_versions("b", "a-v1", "1.0.0-rc.1", "1.0.0")]
     if one_tag { packages[1] = with_versions("b", "b", "0.1.0", "0.1.1") }
-    try { update_readmes([("README.md", text.clone())], packages, "", one_tag)?[0].clone() } catch { e => e.message }
+    try { update_readmes([("README.md", text.clone())], packages, "", one_tag, mut "")?[0].clone() } catch { e => e.message }
 }
 
 test "a workspace has install lines with a folder or a name" {
@@ -90,10 +90,10 @@ test "one tag is also for packages without a release" {
     let packages: Vec<Package> = [with_versions("a", "a", "0.1.0", "0.2.0"), with_versions("old", "old", "0.0.5", ""), with_versions("tools", "tools", "", "")]
     packages[1].ignored = true
     let text = "github:me/repo@v0.1.0 --path ws/a\ngithub:me/repo@v0.1.0 --path ws/old\ngithub:me/repo@v0.1.0 --path ws/tools\n"
-    assert update_readmes([("README.md", text.clone())], packages, "ws", true)? == [text.replace("0.1.0", "0.2.0")]
+    assert update_readmes([("README.md", text.clone())], packages, "ws", true, mut "")? == [text.replace("0.1.0", "0.2.0")]
     // An ignored package has no tag of its own.
     let named = "github:me/repo@old-v0.0.5\ngithub:me/repo@old-v0.0.4\ngithub:me/repo@a-v0.1.0\n"
-    assert update_readmes([("README.md", named.clone())], packages, "ws", false)? == [named.replace("0.1.0", "0.2.0")]
+    assert update_readmes([("README.md", named.clone())], packages, "ws", false, mut "")? == [named.replace("0.1.0", "0.2.0")]
 }
 
 test "a file with many install lines does not take long" {

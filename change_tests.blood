@@ -52,10 +52,10 @@ test "clean removes only blank lines around a text" {
 }
 
 /// What a changelog can hold, and what could confuse a parser.
-const PARTS: [str; 33] = [
+const PARTS: [str; 35] = [
     "\n", "\n", "\n\n", "\r\n", "\r", "---", "---\n", "\n---\n", "- ", "* ", "1. ", "# ", "## 0.0.1", "\n## 9.9.9\n", "### Patch Changes\n",
     "```", "\n```\n", "~~~\n", "    ", "\t", " ", "<!-- ", "-->", "<div>\n", "> ", "`x`", "\"demo\": patch\n", "word", "é", "🎉",
-    "[a]: b\n", "|a|b|\n|-|-|\n", "\\",
+    "[a]: b\n", "|a|b|\n|-|-|\n", "\\", "[x] ", "[ ]",
 ]
 
 /// A text from up to 11 `PARTS`.

@@ -78,7 +78,11 @@ const KEPT_TEXTS: str = "CHANGELOG.md has the texts of deleted files that git do
 priv fn check_newest(package: Package) fails { Error } {
     let version = package.version ?? return
     let path = file_of(package.dir, "CHANGELOG.md")
-    let first = find_section(package.files.changelog ?? "", .None) ?? return
+    let changelog = package.files.changelog ?? return
+    let .Some(first) = find_section(changelog, .None) else {
+        let title = misplaced_version(changelog) ?? return
+        fail Error { message: "$path has the version $title in a heading that does not start with ##; toetag needs headings such as ## 0.0.1" }
+    }
     let newest = try { semver.Version.parse(first.title)? } catch {
         _ => fail Error { message: "$path has the heading ${first.title}, which is not a version; toetag needs headings such as ## 0.0.1" },
     }
@@ -104,7 +108,8 @@ priv fn render_changes(changes: Vec<(Bump, str)>) -> str {
 }
 
 /// `text` as one item of a Markdown list.
-priv fn list_item(text: str) -> str {
+priv fn list_item(raw: str) -> str {
+    let text = without_checkbox(without_indent(raw))
     // After `- `, these characters would change what the first line means: `- ---` is a rule.
     let below = text.starts_with(" ") || text.starts_with("\t") || text.starts_with("-")
     // A tab reaches to the next of the columns 4, 8 and so on, so the text must start at one.
@@ -114,6 +119,51 @@ priv fn list_item(text: str) -> str {
     out.push(lines[0])
     for line in lines[1..] { out.push(if line.is_empty() { "\n" } else { "\n$pad$line" }) }
     out
+}
+
+/// `text` with a `\` in front of a `[x]` that would be a checkbox at the start of an item.
+priv fn without_checkbox(text: str) -> str {
+    let at: u64 = 0
+    while at < text.len() {
+        let next = line_end(text, at)
+        let start = text.skip_bytes(at, { b => b == ' ' || b == '\t' })
+        // The first line can be a code block.
+        if at == 0 && (start > 3 || text[..start].contains("\t")) { break }
+        let line: view str = text[start..std.num.max(start, next)]
+        if ["[ ]", "[x]", "[X]"].any({ box => line.starts_with(box) }) && (line.len() == 3 || std.text.is_ascii_space(line.byte(3))) {
+            return "${text[..start]}\\${text[start..]}"
+        }
+        // The targets of links, such as `[a]: https://a.example`, are not a part of the item.
+        if !line.trim_view().is_empty() && !(line.starts_with("[") && line.contains("]:")) { break }
+        at = next
+    }
+    text.clone()
+}
+
+/// `text` without the spaces in front of its lines, if all lines have the same number. Four or more
+/// make a code block, and stay.
+priv fn without_indent(text: str) -> str {
+    let indent = text.skip_bytes(0, { b => b == ' ' })
+    // What a tab means depends on its column.
+    if indent == 0 || indent > 3 || text.contains("\t") { return text.clone() }
+    let lines = text.split("\n")
+    if lines.any({ line => !line.trim_view().is_empty() && line.skip_bytes(0, { b => b == ' ' }) != indent }) { return text.clone() }
+    std.text.join([line[std.num.min(indent, line.len())..].clone() for line in lines], "\n")
+}
+
+/// The first heading of another level than `## ` that has a version, such as `### 0.0.1`.
+priv fn misplaced_version(source: str) -> Option<str> {
+    let found: Option<str> = .None
+    md.parse_events(source, .Gfm) { batch, mut _inlines =>
+        for event in batch.events {
+            if event is .Heading { level, text } && level != 2 && found.is_none() {
+                let title = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
+                let word = title.split(" ")[0].clone()
+                if (try semver.Version.parse(word.strip_prefix("v") ?? word)).is_ok() { found = .Some(title) }
+            }
+        }
+    }
+    found
 }
 
 /// The changelog of `package` with a new section above the others.

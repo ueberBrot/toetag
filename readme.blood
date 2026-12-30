@@ -154,13 +154,18 @@ priv fn set_installs(path: str, source: str, installs: Vec<Install>, versions: V
     out
 }
 
-/// The texts `readmes` with the next versions of `packages` in their install lines.
-priv fn update_readmes(readmes: Vec<(str, str)>, packages: Vec<Package>, prefix: str, one_tag: bool) -> Vec<str> fails { Error } {
+/// The texts `readmes` with the next versions of `packages` in their install lines. If there are
+/// lines that could be for this repo, but none has a current version, `note` says so.
+priv fn update_readmes(readmes: Vec<(str, str)>, packages: Vec<Package>, prefix: str, one_tag: bool, mut note: str) -> Vec<str> fails { Error } {
     let versions = tag_versions(packages, one_tag)
     let found = [find_installs(text, packages, prefix, one_tag) for (_, text) in readmes]
     let all: Vec<Install> = []
     for installs in found { all.append_cloned(installs) }
     let own = own_repo(all, versions)
+    if own.is_empty() && !all.is_empty() && !all.any({ install => install.is_own }) && packages.any({ package => package.next.is_some() }) {
+        let first = readmes[found.find_index({ installs => !installs.is_empty() }) ?? 0].0.clone()
+        note.push("no install line has the version before this release; look at $first")
+    }
     let texts: Vec<str> = []
     for i in 0..readmes.len() {
         let installs = [install.clone() for install in found[i] if install.is_own || install.repo == own]
