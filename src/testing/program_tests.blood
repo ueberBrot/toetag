@@ -406,7 +406,7 @@ priv fn verify_fixed(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
 
 /// Packages with their own versions and tags.
 priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
-    make_workspace(s, "{\"fixed\": []}")?
+    make_workspace(s, INDEPENDENT)?
     put(s, ".toetag/b.md", "---\nb: minor\n---\nAdd b.\n")?
     commit(s)?
     assert toetag(s, ["version"])?.starts_with("0 New versions\n  b  0.0.0 -> 0.1.0\n\nFiles\n")
@@ -447,7 +447,7 @@ priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, 
     assert toetag(s, ["version"])?.contains("Without a release\n  b  0.1.1  ignored in .toetag/config.json\n")
     commit(s)?
     assert toetag(s, ["tag"])?.starts_with("0 created the tag v0.0.2\n")
-    put(s, SETTINGS, "{\"fixed\": []}")?
+    put(s, SETTINGS, INDEPENDENT)?
     commit(s)?
     assert toetag(s, ["tag"])? == "1 toetag: b-v0.1.1, v0.0.2 already exist on another commit; for a new release, run toetag add and toetag version"
     // But an old tag of another version of this package is no release of this one.

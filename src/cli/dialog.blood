@@ -41,14 +41,15 @@ priv fn complete(repo: Repo, start: str, given: AddArgs, look: Look) -> AddArgs
     }
     let files = (try read_files(repo)).ok()
     ask_bumps(mut screen, mut args.packages, files)?
-    if args.message.is_none() { args.message = .Some(ask_text(mut screen)?) }
+    let text = args.message ?? ask_text(mut screen)?
 
     let lines = summary(files, args.packages, look)
     lines.push("")
-    for line in clean(args.message ?? "").lines() { lines.push("  ${visible(line)}") }
+    for line in clean(text).lines() { lines.push("  ${visible(line)}") }
     std.sys.Stdio.write_err_bytes("${std.text.join(lines, "\r\n")}\r\n")?
     let answers: Vec<Item> = [Item { name: "yes" }, Item { name: "no" }]
     if choose(mut screen, Menu { question: "Create this change?", items: answers, has_many: false })?[0] == "no" { fail Error { message: CANCELLED } }
+    args.message = .Some(text)
     args
 }
 
@@ -79,7 +80,7 @@ priv fn summary(files: Option<Files>, picks: Vec<Pick>, look: Look) -> Vec<str> 
     let after = with_change(files, picks)
     let rows: Vec<Vec<(str, str)>> = []
     for pick in picks {
-        let bump = pick.bump ?? .Patch
+        let bump = pick.bump ?? continue
         rows.push([(STRONG, pick.name.clone()), (style_of(bump), "$bump"), ("", step_of(after, pick.name))])
     }
     let lines = columns(rows, look)
@@ -146,7 +147,7 @@ priv fn press(mut menu: Menu, key: Key) -> bool {
     match key {
         .Up => menu.at = if menu.at == 0 { shown.len().saturating_sub(1) } else { menu.at - 1 },
         .Down => menu.at = if menu.at + 1 >= shown.len() { 0 } else { menu.at + 1 },
-        .Text(text) if text == " " && (menu.has_many || menu.filter.is_empty()) => {
+        .Text(text) if text == " " => {
             if menu.has_many && menu.at < shown.len() { menu.items[shown[menu.at]].is_chosen = !menu.items[shown[menu.at]].is_chosen }
         },
         .Text(_) | .Back | .Clear => {
@@ -171,13 +172,12 @@ priv fn edit(mut text: str, key: Key) {
         .Text(more) => text.push(more),
         .Back => if !text.is_empty() { text = text[..text.prev_grapheme(text.len())].clone() },
         .Clear => text = "",
-        _ => {},
+        .Enter | .Up | .Down | .Cancel | .Other => {},
     }
 }
 
 /// The names that the user chooses.
-priv fn choose(mut screen: Screen, given: Menu) -> Vec<str> needs { Terminal } fails { Error, std.sys.IoError } {
-    let menu = given.clone()
+priv fn choose(mut screen: Screen, move menu: Menu) -> Vec<str> needs { Terminal } fails { Error, std.sys.IoError } {
     loop {
         if !has_key(screen) { draw(mut screen, menu_lines(menu, screen.look, size()), false)? }
         let key = next_key(mut screen)?
@@ -209,7 +209,6 @@ priv fn ask_text(mut screen: Screen) -> str needs { Terminal } fails { Error, st
     }
 }
 
-/// The columns and rows of the terminal.
 @derive(Copy)
 priv struct Size { cols: u64, rows: u64 }
 
@@ -221,7 +220,8 @@ priv fn size() -> Size needs { Terminal } {
     Size { cols: if cols == 0 { 80 } else { cols }, rows: if rows == 0 { 24 } else { rows } }
 }
 
-/// What a menu looks like: no more lines than the terminal has, and none too long for it.
+/// What a menu looks like: no more lines than the terminal has, but at least three, and none too
+/// long for it.
 priv fn menu_lines(menu: Menu, look: Look, size: Size) -> Vec<str> {
     let shown = shown(menu)
     let lines: Vec<str> = [title(menu.question, menu.filter, ACCENT, look, size)]
@@ -308,7 +308,7 @@ priv fn finish(mut screen: Screen, question: str, answer: str, style: str) needs
     screen.lines = 0
 }
 
-@derive(Eq, Show)
+@derive(Eq)
 priv enum Key { Text(str), Enter, Back, Clear, Up, Down, Cancel, Other }
 
 priv fn has_key(screen: Screen) -> bool { read_key(screen.input, screen.at).is_some() }
@@ -339,8 +339,11 @@ priv fn read_key(input: [u8], at: u64) -> Option<(Key, u64)> {
         0x15 => .Some((.Clear, at + 1)),
         _ if byte < 0x20 => .Some((.Other, at + 1)),
         _ => {
-            let len: u64 = if byte < 0xc0 { 1 } else if byte < 0xe0 { 2 } else if byte < 0xf0 { 3 } else { 4 }
-            if at + len > input.len() { return .None }
+            // A broken byte is a key of its own, so that it does not take the next key with it.
+            let len = (try std.bytes.utf8_step(input, at)).ok() ?? {
+                if std.bytes.utf8_safe_prefix_len(input, input.len()) == at { return .None }
+                1
+            }
             .Some((.Text(std.text.from_utf8_lossy(input[at..at + len])), at + len))
         },
     }

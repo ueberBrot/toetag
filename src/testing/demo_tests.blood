@@ -81,9 +81,16 @@ priv fn said(command: Command) -> str needs { System } {
 
 priv fn plan_error(files: Files) -> str { try { plan(files)?; "no error" } catch { e => e.message } }
 
-/// A terminal with this size. Everything else is up to the test.
+/// A terminal with this size. The code under test must end its raw mode.
 priv layer FakeTty(cols: u16, rows: u16): std.sys.Tty {
+    let is_raw: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    defer check_restored(is_raw)
     fn winsize(_fd: std.os.Fd) -> std.sys.Winsize fails { std.sys.IoError } { std.sys.Winsize { rows, cols, x_pixels: 0, y_pixels: 0 } }
-    fn raw_mode(_fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } { std.sys.TtyMode { words: [0; 9] } }
-    fn restore(_fd: std.os.Fd, _mode: std.sys.TtyMode) fails { std.sys.IoError } {}
+    fn raw_mode(_fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } {
+        is_raw.store(true, .SeqCst)
+        std.sys.TtyMode { words: [0; 9] }
+    }
+    fn restore(_fd: std.os.Fd, _mode: std.sys.TtyMode) fails { std.sys.IoError } { is_raw.store(false, .SeqCst) }
 }
+
+priv fn check_restored(is_raw: std.sync.Atomic<bool>) { assert !is_raw.load(.SeqCst) }
