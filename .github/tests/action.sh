@@ -133,7 +133,7 @@ has 'a file with a # is refused' "$code $log" 'has a # in its name'
 rm "$temp/dist/a#b"
 run push INPUT_FILES="$temp/dist/##[none]-*"
 has 'and its name is no command in the log' "$log" 'dist/## [none]-*'
-echo 'POST /repos/me/demo/upload' >"$temp/state.fail"
+echo 'POST /repos/me/demo/upload 403' >"$temp/state.fail"
 run push INPUT_FILES="$temp/dist/*.gz"
 check 'an upload that fails leaves nothing' "$code $(state '.releases | length') $(repo tag)" '1 0 '
 set_state '.releases = [{id: 50, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "github-actions[bot]"}, target_commitish: ("a" * 40)}, {id: 51, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "github-actions[bot]"}, target_commitish: "main"}]'
@@ -181,7 +181,7 @@ at=$old run push
 has 'GitHub refuses a release for older workflows' "$code $log" 'the run for the newest commit can create it'
 run push
 check 'the newest commit gets it' "$code $out $(state '.releases[-1].tag_name')" '0 next=release tags=v0.1.1-rc.1  v0.1.1-rc.1'
-echo 'GET /repos/me/demo/releases/tags' >"$temp/state.fail"
+echo 'GET /repos/me/demo/releases/tags 403' >"$temp/state.fail"
 run push
 check 'an error of GitHub is no missing release' "$code $(state '.releases | length')" '1 4'
 for wrong in GITHUB_EVENT_NAME=pull_request_target:'does not support the event pull_request_target' GITHUB_REF_TYPE=tag:'for a branch, not for a tag' 'GITHUB_REF_NAME=a"b:has characters that'; do
@@ -222,10 +222,10 @@ work change c demo patch 'Fix c.'
 run push
 check 'and the next change opens a new one' "$code $(state '.pulls | map("\(.state) \(.title)") | join(",")')" '0 closed Release v0.1.0,open Release v0.0.2'
 work change e demo minor 'Add e.'
-echo 'PATCH /repos/me/demo/git/refs/heads/toetag/' >"$temp/state.fail"
+echo 'PATCH /repos/me/demo/git/refs 502' >"$temp/state.fail"
 run push
 check 'after another error, the pull request stays' "$code $(state '.pulls | map(.state) | join(",")')" '1 closed,open'
-echo 'PATCH /repos/me/demo/git/refs' >"$temp/state.fail"
+echo 'PATCH /repos/me/demo/git/refs 422' >"$temp/state.fail"
 run push
 check 'a branch that GitHub does not update gets a successor' "$code $(state '.pulls | map("\(.state) \(.title)") | join(",")')" '0 closed Release v0.1.0,closed Release v0.0.2,open Release v0.1.0'
 check 'on top of main' "$(repo log --format=%s main..toetag/release-main)" 'Release v0.1.0'
@@ -303,8 +303,10 @@ printf '#!/bin/sh\necho "$*" >>"%s/calls"\ncase "$*" in "release create b-"*) ki
 chmod 755 "$temp/dist/gh"
 run push PATH="$temp/dist:$PATH"
 check 'a stop between two releases' "$([ "$code" != 0 ] && echo stopped) $(state '.releases | map(.tag_name) | join(",")')" 'stopped a-v0.1.1'
+echo 'GET /repos/me/demo/pulls 403' >"$temp/state.fail"
 run push
 check 'the next run creates only the missing one' "$code $out $(state '.releases | map(.tag_name) | join(",")')" '0 next=release tags=b-v0.2.0  a-v0.1.1,b-v0.2.0'
+has 'an error after the release is only a warning' "$log" '::warning::The action could not look'
 has 'with its own text' "$(state '.releases[1].body')" 'Add b.'
 
 echo '# The program'

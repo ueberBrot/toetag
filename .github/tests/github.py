@@ -2,7 +2,7 @@
 """A small GitHub for the test of the action. The real `gh` talks to it through an HTTP proxy.
 
 Usage: github.py <bare git repo> <state file>. It prints its port. Each request is a line in
-<state file>.log, and a file <state file>.fail with a part of a request makes the next such one fail.
+<state file>.log, and a file <state file>.fail with a part of a request makes the next such one fail. The last word of that file is the status.
 """
 
 import http.server, json, os, re, subprocess, sys, urllib.parse
@@ -153,9 +153,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             assert self.headers.get("Authorization") == "token secret", "no token"
             fail = open(STATE + ".fail").read().strip() if os.path.exists(STATE + ".fail") else None
-            if fail and fail in line:
+            if fail and " ".join(fail.split()[:2]) in line:
                 os.remove(STATE + ".fail")
-                code, reply = (502 if fail.endswith("heads/toetag/") else 403), {"message": "Forbidden"}
+                code, reply = int(fail.split()[2]), {"message": "Forbidden"}
             else:
                 code, reply = answer("GET" if self.command == "HEAD" else self.command, url.path, dict(urllib.parse.parse_qsl(url.query)), body, state)
         except Refused as error:

@@ -71,8 +71,9 @@ commit_changes() {
 	# In one step, because GitHub closes a pull request without a commit.
 	if [ -n "$old" ]; then
 		if answer=$(github api -X PATCH "$repo/git/refs/heads/$branch" -f "sha=$commit" -F force=true --silent 2>&1); then return; fi
-		# If a workflow file changed on the way, GitHub can refuse this for the token of a workflow.
-		[[ $answer == *'(HTTP 403)'* ]] || die "GitHub did not update the branch $branch: $answer; run this workflow again"
+		# If a workflow file changed on the way, GitHub can refuse this for the token of a workflow. A rule
+		# of the repo can forbid it too.
+		[[ $answer =~ \(HTTP\ (403|404|422)\) && $answer != *'rate limit'* ]] || die "GitHub did not update the branch $branch: $answer; run this workflow again"
 		github api -X DELETE "$repo/git/refs/heads/$branch" --silent || die "GitHub refuses to update the branch $branch; delete it, then run this workflow again"
 		say "GitHub refused to update the branch $branch, so a new one with a new pull request takes its place"
 		close_pull_request
@@ -117,9 +118,9 @@ open_pull_request() {
 # So that nobody can merge a release that is not up to date.
 close_pull_request() {
 	local number
-	number=$(find_pull_request)
+	number=$(find_pull_request) || return 1
 	[ -n "$number" ] || return 0
-	github api -X PATCH "$repo/pulls/$number" -f state=closed --silent
+	github api -X PATCH "$repo/pulls/$number" -f state=closed --silent || return 1
 	say "closed the pull request $number"
 }
 
@@ -139,7 +140,7 @@ has_release() {
 }
 
 create_release() {
-	local tag=$1 options=(--target "$head") draft highest
+	local tag=$1 options=(--target "$head") draft drafts highest
 	if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then options+=(--verify-tag); fi
 	# GitHub shows the release that came last as the latest one, also if it has a lower version.
 	highest=$({ git tag --list "${tag%v*}v*" | grep -xE "${tag%v*}v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}" || true; echo "$tag"; } | sort -V | tail -n 1)
@@ -149,7 +150,8 @@ create_release() {
 		options+=(--latest=false)
 	fi
 	# An interrupted run can leave a draft. Those of other tools name a branch, not a commit.
-	for draft in $(github api --paginate "$repo/releases" --jq ".[] | select(.draft and .tag_name == \"$tag\" and .author.login == \"github-actions[bot]\" and (.target_commitish | test(\"^[0-9a-f]{40}$\"))) | .id"); do
+	drafts=$(github api --paginate "$repo/releases" --jq ".[] | select(.draft and .tag_name == \"$tag\" and .author.login == \"github-actions[bot]\" and (.target_commitish | test(\"^[0-9a-f]{40}$\"))) | .id")
+	for draft in $drafts; do
 		github api -X DELETE "$repo/releases/$draft" --silent
 	done
 	write_notes "$tag" 120000 "$temp/notes.md"
@@ -233,7 +235,11 @@ release() {
 		output next release
 		output tags "$tags"
 	fi
-	if is_newest; then close_pull_request; fi
+	(if is_newest; then close_pull_request; fi) || if [ -n "$tags" ]; then
+		printf '::warning::The action could not look for an old release pull request.\n'
+	else
+		exit 1
+	fi
 }
 
 # The lines of the first text that are not in the second one, with spaces between them.
