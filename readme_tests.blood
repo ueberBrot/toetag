@@ -66,6 +66,7 @@ test "the options of an install line can have any order and form" {
         assert readme_of_two(line, true) == line.replace("0.1.0", "0.1.1")
     }
     // These options are for other commands.
+    assert readme_of_two("Use github:me/repo@v0.1.0 --path b or github:me/repo@v0.1.0", true) == "Use github:me/repo@v0.1.1 --path b or github:me/repo@v0.1.0"
     for line in ["github:me/repo@v0.1.0\n--path lib/a", "github:me/repo@v0.1.0; x --path lib/a", "x --path lib/a github:me/x@v0.0.1 github:me/repo@v0.1.0", "github:me/repo@v0.1.0 --path", "--path lib/a | github:me/repo@v0.1.0"] {
         assert readme_of_two(line, true) == line
     }

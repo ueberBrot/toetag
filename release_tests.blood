@@ -586,6 +586,7 @@ test "a release deletes what a stopped one left" {
     provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test } {
         write_demo(demo_files([("a.md", PATCH)]))?
         for name in [".CHANGELOG.md.blood-tmp-1-2", ".package.blood.blood-tmp-1", ".other.blood-tmp-1", ".README.md"] { std.sys.write_text("/repo/$name", "")? }
+        std.sys.Fs.make_dir_all("/repo/.README.md.blood-tmp-1")?
         assert command(.Status { since: .None }) == "ok" && std.sys.Fs.exists("/repo/.CHANGELOG.md.blood-tmp-1-2")?
         assert command(.Version) == "ok"
         let names = [entry.name.clone() for entry in std.sys.Fs.list("/repo")? if entry.name.starts_with(".") && entry.kind == .File]

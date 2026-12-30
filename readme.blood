@@ -61,13 +61,13 @@ priv fn find_installs(source: str, packages: Vec<Package>, prefix: str, one_tag:
         let folder = option(options, "--path")
         let name = option(options, "--name") ?? source[slash + 1..sign].clone()
         for i in 0..packages.len() {
-            let prefix = if one_tag { "v" } else { "${packages[i].name}-v" }
-            let version = tag.strip_prefix(prefix) ?? continue
+            let head = if one_tag { "v" } else { "${packages[i].name}-v" }
+            let version = tag.strip_prefix(head) ?? continue
             // The tag of one package can install another one from the same commit.
             let is_package = !one_tag || if folder is .Some(path) { std.path.normalize("/$path") == folders[i] } else { folders[i] == "/" && name == packages[i].name }
             if is_package && (try semver.Version.parse(version)).is_ok() {
                 let is_own = one_tag && folder.is_none()
-                found.push(Install { repo: source[owner..sign].clone(), is_own, package: i, version, at: sign + 1 + prefix.len() })
+                found.push(Install { repo: source[owner..sign].clone(), is_own, package: i, version, at: sign + 1 + head.len() })
             }
         }
     }
