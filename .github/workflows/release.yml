@@ -99,6 +99,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      pull-requests: read
     env:
       MACOS_ARM64: ${{ needs.build.outputs.macos-arm64 }}
       LINUX_ARM64: ${{ needs.build.outputs.linux-arm64 }}
