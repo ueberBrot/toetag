@@ -11,11 +11,7 @@ priv fn git(dir: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process 
 
 /// The output of a `git` command that must work.
 priv fn git_text(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
-    must_work(git(dir, args)?, args[0])?
-}
-
-priv fn must_work(out: std.sys.Output, command: str) -> str fails { Error } {
-    read_answer(out, command)? ?? fail Error { message: "git $command failed" }
+    read_answer(git(dir, args)?, args[0])? ?? fail Error { message: "git ${args[0]} failed" }
 }
 
 /// The output of a `git` command that ends with code 1, or without a message, if it finds nothing.
@@ -117,40 +113,22 @@ priv fn changed_files(root: str, since: str) -> str needs { std.sys.Process } fa
 priv fn create_tag(repo: Repo, plan: Plan) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
     let root = git_root(repo)?
     let tag = "v${plan.package.version}"
-    // The commit and the changed files in one call.
-    let state = git(root, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=normal", "-z"])?
-    let lines = state.stdout.split("\0")
-    let known = if state.status != .Code(0) { commit_of(root, "HEAD")? }
-        else if lines[0] == "# branch.oid (initial)" { Option<str>.None }
-        else { Option<str>.Some(lines[0].strip_prefix("# branch.oid ") ?? "HEAD") }
-    let .Some(head) = known else {
+    // One call for the commits of `HEAD` and of the tag. It prints one line for each that exists.
+    let commits = git_text(root, ["rev-parse", "--revs-only", "HEAD^{commit}", "refs/tags/$tag^{commit}"])?.lines()
+    if commits.is_empty() {
         fail Error { message: "this Git repo has no commit yet; commit the files first" }
     }
     if plan.next is .Some(next) {
         fail Error { message: "some changes in .toetag/ are not released yet; run toetag version and commit, then tag v$next" }
     }
-    let make: Vec<str> = ["tag", "--annotate", "--message", tag.clone(), tag.clone(), head.clone()]
-    let done = "created the tag $tag; to release it, run git push origin $tag"
-    // Git refuses a tag that exists, so without changes there is no need to look for it first.
-    let made: Option<std.sys.Output> = .None
-    if state.status == .Code(0) && lines.all({ line => line.is_empty() || line.starts_with("# ") }) {
-        let out = git(root, make)?
-        if out.status == .Code(0) { return done }
-        made = .Some(out)
+    if commits.len() > 1 {
+        if commits[1] == commits[0] { return "$tag already exists on this commit" }
+        fail Error { message: "$tag already exists on another commit, ${commits[1][..7]}; for a new release, run toetag add and toetag version" }
     }
-    let old = commit_of(root, "refs/tags/$tag")?
-    if old == .Some(head.clone()) { return "$tag already exists on this commit" }
-    if old is .Some(commit) {
-        fail Error { message: "$tag already exists on another commit, ${commit[..7]}; for a new release, run toetag add and toetag version" }
+    let status = git_text(root, ["status", "--porcelain", "--untracked-files=normal", "-z"])?
+    if !status.is_empty() {
+        fail Error { message: "there are changes that are not committed, such as ${status.split("\0")[0][3..]}; commit them first" }
     }
-    if made is .Some(out) {
-        must_work(out, "tag")?
-    } else {
-        let status = git_text(root, ["status", "--porcelain", "--untracked-files=normal", "-z"])?
-        if !status.is_empty() {
-            fail Error { message: "there are changes that are not committed, such as ${status.split("\0")[0][3..]}; commit them first" }
-        }
-        git_text(root, make)?
-    }
-    done
+    git_text(root, ["tag", "--annotate", "--message", tag.clone(), tag.clone(), commits[0].clone()])?
+    "created the tag $tag; to release it, run git push origin $tag"
 }
