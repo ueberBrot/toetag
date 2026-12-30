@@ -70,6 +70,48 @@ test "the JSON of tags has a stable form" {
     assert json_of(.Tags(state.clone())) == want && json_of(.TagNames(state)) == want
 }
 
+test "the text for a workspace has a part for each question" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
+        let packages = [("cli", "0.1.0"), ("core", "0.10.0"), ("web", "1.0.0-dev")]
+        let sources = [Source { dir: name.clone(), manifest: "Package { name: \"$name\", version: \"$version\" }" } for (name, version) in packages]
+        sources.push(Source { dir: "old", manifest: "Package { name: \"old\", version: \"0.0.1\" }" })
+        sources.push(Source { dir: "tools", manifest: "Package { name: \"tools\" }" })
+        let changes: Vec<(str, str)> = [("a.md", "---\nweb: patch\ncore: minor\n---\nAdd a cache.\n"), ("b.md", "---\nweb: major\ncli: major\n---\nRemove 日本.\nMore."), ("c-long.md", EMPTY), ("d.md", "---\n---\nFix a test.")]
+        write_demo(Files { workspace: true, packages: sources, settings: .Some("{\"fixed\": [], \"ignore\": [\"old\"]}"), changes })?
+        let versions = "  cli   0.1.0     -> 1.0.0\n  core  0.10.0    -> 0.11.0\n  web   1.0.0-dev -> 1.0.0\n"
+        let others = "Without a release\n  old    0.0.1  ignored in .toetag/config.json\n  tools         has no version, so it gets no release"
+        assert said(.Status(StatusArgs {})) == "Next versions\n$versions\nWaiting changes\n  major  cli   Remove 日本.\n  major  web   Remove 日本.\n  minor  core  Add a cache.\n  patch  web   Add a cache.\n  empty        needs no release\n  empty        Fix a test.\n\n$others"
+        assert said(.Status(StatusArgs { verbose: true })).contains("  major  web   b.md       Remove 日本.\n  minor  core  a.md       Add a cache.\n")
+        let colored = text_of(answer(.Status(StatusArgs {}), "/repo")?, Look { has_color: true })
+        for part in ["\u{1b}[31mmajor\u{1b}[0m  cli", "\u{1b}[32mminor\u{1b}[0m  core", "\u{1b}[34mpatch\u{1b}[0m  web", "0.1.0     -> \u{1b}[1m1.0.0\u{1b}[0m\n"] { assert colored.contains(part) }
+        assert without_colors(colored) == said(.Status(StatusArgs {}))
+        let files = "Files\n  would create cli/CHANGELOG.md\n"
+        assert said(.Version(VersionArgs { dry_run: true })).starts_with("Next versions\n$versions\n$files")
+        assert said(.Version(VersionArgs {})).starts_with("New versions\n$versions\n${files.replace("would create", "created")}")
+        // Without a change, only the last part is left.
+        for command in [Command.Status(StatusArgs {}), .Version(VersionArgs {})] {
+            assert said(command) == "Without a release\n  cli    1.0.0   no change waits for a release\n  core   0.11.0  no change waits for a release\n  old    0.0.1   ignored in .toetag/config.json\n  tools          has no version, so it gets no release\n  web    1.0.0   no change waits for a release"
+        }
+    }
+}
+
+test "columns are aligned as people see them" {
+    let texts = ["", "a", "long", "日本", "é", "🎉"]
+    verify.property(seed: 23, trials: 2000) { mut t =>
+        let rows: Vec<Vec<(str, str)>> = [[("", texts[t.pick(6)].clone()) for _ in 0..3] for _ in 0..t.pick(5) + 1]
+        for row in mut rows { row.push(("1", "|")) }
+        let lines = columns(rows, Look {})
+        // The last column starts at the same place in all lines, and an empty column takes none.
+        let width: u64 = 0
+        for i in 0..3 {
+            let widest: u64 = 0
+            for row in rows { widest = std.num.max(widest, row[i].1.str_width()) }
+            if widest > 0 { width += widest + 2 }
+        }
+        lines.all({ line => line.str_width() == width + 3 && line.ends_with("  |") })
+    }
+}
+
 test "without a terminal, add never waits" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, FakeTty(60, 20) } {
         write_demo(demo_files([]))?
@@ -111,7 +153,7 @@ test "colors and marks are only for a terminal" {
 /// `text` without colors.
 priv fn without_colors(text: str) -> str {
     let plain = text.clone()
-    for style in ["0", STRONG, QUIET, BAD, GOOD, WARNING, ACCENT] { plain = plain.replace("\u{1b}[${style}m", "") }
+    for style in ["0", STRONG, QUIET, BAD, GOOD, BLUE, ACCENT] { plain = plain.replace("\u{1b}[${style}m", "") }
     plain
 }
 
@@ -290,6 +332,8 @@ test "the errors for agents name the tools and their arguments" {
             ("add", "{\"packages\":[{\"name\":\"a\",\"bump\":1}]}", "the arguments are not valid: field `bump`: expected patch, minor, major, found Token.Number at 1:33 (byte 32); see the schema of the tool"),
             ("version", "{\"nope\":1}", "the arguments are not valid: "),
             ("notes", "{}", "there is no CHANGELOG.md; the version tool creates it"),
+            // An agent always gets the names of the files.
+            ("status", "{\"verbose\":true}", "the arguments are not valid: "),
             ("pre_exit", "{}", "there are no pre-releases to end; the pre_enter tool starts them"),
         ]
         for (tool, arguments, want) in cases {

@@ -378,7 +378,8 @@ test "add names the options that are missing" {
 test "status and version say what waits" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([("a.md", "---\ndemo: patch\n---\nFix \u{1b}[31ma.\nMore."), ("b\n.md", EMPTY)]))?
-        assert said(.Status(StatusArgs {})) == "demo 0.0.1 -> 0.0.2\n  patch  a.md  Fix \\x1b[31ma.\n  empty  b\\n.md"
+        assert said(.Status(StatusArgs {})) == "demo 0.0.1 -> 0.0.2\n  patch  Fix \\x1b[31ma.\n  empty  needs no release"
+        assert said(.Status(StatusArgs { verbose: true })) == "demo 0.0.1 -> 0.0.2\n  patch  a.md    Fix \\x1b[31ma.\n  empty  b\\n.md  needs no release"
         let before = snapshot()?
         assert said(.Version(VersionArgs { dry_run: true }))
             == "demo 0.0.1 -> 0.0.2\n  would change CHANGELOG.md\n  would change README.md\n  would delete .toetag/a.md\n  would delete .toetag/b\\n.md\n  would change package.blood"

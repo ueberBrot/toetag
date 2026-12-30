@@ -42,11 +42,19 @@ priv fn for_agents(message: str) -> str {
     text
 }
 
+/// The arguments of `status`. An agent always gets the names of the files.
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct StatusInput {
+    /// Fail if this branch has changes since REF, but no new file in .toetag/ and no new version
+    since: Option<str> = .None
+}
+
 /// The command of a call. `mcp` refuses names that are not in the catalog.
 priv fn command_of(call: mcp.Tool.Call) -> Command fails { Error } {
     match call.name {
         "add" => .Add(arguments<AddArgs>(call)?),
-        "status" => .Status(arguments<StatusArgs>(call)?),
+        "status" => .Status(StatusArgs { since: arguments<StatusInput>(call)?.since }),
         "version" => .Version(arguments<VersionArgs>(call)?),
         "tag" => .Tag(arguments<TagArgs>(call)?),
         "notes" => .Notes(arguments<NotesArgs>(call)?),
@@ -71,7 +79,7 @@ priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     let deletes = mcp.Tool.Annotations { destructive_hint: .Some(true), ..writes.clone() }
     [
         tool("add", "Describe a change", "Writes a change file in .toetag/. The next release raises the version with it, and puts its text into the changelog.", move schema_of<AddArgs>()?, writes),
-        tool("status", "Show the waiting changes", "Answers the packages with their versions, the next versions, and the changes that wait for a release.", move schema_of<StatusArgs>()?, reads),
+        tool("status", "Show the waiting changes", "Answers the packages with their versions, the next versions, and the changes that wait for a release.", move schema_of<StatusInput>()?, reads),
         tool("version", "Make a release in the files", "Sets the next versions, updates each CHANGELOG.md and the install lines in README.md, and deletes the change files. With dry_run, only answers what it would do.", move schema_of<VersionArgs>()?, deletes),
         tool("tag", "Create the tags", "Creates the missing Git tags of the current versions, without a push. Commit the files of version first. With dry_run or list, only answers which tags there are.", schema_of<TagArgs>()?, writes),
         tool("notes", "Show the changelog of a version", "Answers the text of a version from CHANGELOG.md.", move schema_of<NotesArgs>()?, reads),

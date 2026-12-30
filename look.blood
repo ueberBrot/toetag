@@ -9,7 +9,7 @@ const STRONG: str = "1"
 const QUIET: str = "2"
 const BAD: str = "31"
 const GOOD: str = "32"
-const WARNING: str = "33"
+const BLUE: str = "34"
 const ACCENT: str = "36"
 
 /// The look of standard output (1) or standard error (2).

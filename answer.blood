@@ -4,7 +4,8 @@ namespace toetag
 /// The names of the variants are not in the JSON.
 priv enum Answer {
     Added(ChangeState)
-    Status(StatusState)
+    /// `has_files` says if the text names the change files.
+    Status { state: StatusState, has_files: bool }
     Release(ReleaseState)
     Tags(TagsState)
     /// Only the names of the tags.
@@ -64,7 +65,7 @@ priv struct FailureText { message: str }
 priv fn json_of(answer: Answer) -> str {
     safe_json(match answer {
         .Added(state) => std.json.encode(state),
-        .Status(state) => std.json.encode(state),
+        .Status { state, .. } => std.json.encode(state),
         .Release(state) => std.json.encode(state),
         .Tags(state) | .TagNames(state) => std.json.encode(state),
         .Notes { state, .. } => std.json.encode(state),
@@ -82,18 +83,14 @@ priv fn text_of(answer: Answer, look: Look) -> str {
     let done = look.mark(GOOD, "✓")
     match answer {
         .Added(state) => "${done}created ${look.paint(STRONG, state.file)}",
-        .Status(state) => {
-            let lines = [package_line(package, look) for package in state.packages]
-            for change in state.changes { lines.append_move(change_lines(change, state.packages.len() > 1, look)) }
-            std.text.join(lines, "\n")
-        },
+        .Status { state, has_files } => overview(state.packages, "Next versions", "Waiting changes", change_lines(state, has_files, look), look),
         .Release(state) => {
-            let lines = [package_line(package, look) for package in state.packages]
+            let lines: Vec<str> = []
             for file in state.files {
                 let words = match file.action { .Created => ("created", "would create"), .Changed => ("changed", "would change"), .Deleted => ("deleted", "would delete") }
                 lines.push("  ${look.paint(QUIET, if state.dry_run { words.1 } else { words.0 })} ${visible(file.path)}")
             }
-            std.text.join(lines, "\n")
+            overview(state.packages, if state.dry_run { "Next versions" } else { "New versions" }, "Files", lines, look)
         },
         .Tags(state) => {
             let news = [tag.name.clone() for tag in state.tags if tag.state != .Exists]
@@ -125,23 +122,90 @@ priv fn hint_of(answer: Answer) -> Option<str> {
 
 /// Such as `demo 0.0.1 -> 0.0.2`.
 priv fn package_line(package: PackageState, look: Look) -> str {
-    let name = look.paint(STRONG, package.name)
-    let .Some(version) = package.version else { return "$name ${look.paint(QUIET, "has no version, so it gets no release")}" }
-    if package.next is .Some(next) { return "$name $version -> ${look.paint(GOOD, next)}" }
-    "$name $version, ${look.paint(QUIET, if package.ignored { "ignored in $SETTINGS" } else { "no change waits for a release" })}"
+    let .Some(version) = package.version else { return "${package.name} ${look.paint(QUIET, why_not(package))}" }
+    if package.next is .Some(next) { return "${package.name} $version -> ${look.paint(STRONG, next)}" }
+    "${package.name} $version, ${look.paint(QUIET, why_not(package))}"
 }
 
-/// Such as `  patch  brave-cats-run.md  Fix the crash.`, for each package.
-priv fn change_lines(change: ChangeState, has_names: bool, look: Look) -> Vec<str> {
-    let file = change.file[".toetag/".len()..].clone()
-    let first = visible(change.text[..line_end(change.text, 0)].trim_end())
-    let rest = "  ${look.paint(QUIET, visible(file))}${if first.is_empty() { "" } else { "  $first" }}"
-    if change.packages.is_empty() { return ["  empty$rest"] }
+/// Why the package gets no release.
+priv fn why_not(package: PackageState) -> str {
+    if package.version.is_none() { "has no version, so it gets no release" } else if package.ignored { "ignored in $SETTINGS" } else { "no change waits for a release" }
+}
+
+/// The versions, then `lines` below `heading`. A single package needs no headings.
+priv fn overview(packages: Vec<PackageState>, versions: str, heading: str, lines: Vec<str>, look: Look) -> str {
+    if packages.len() == 1 {
+        let all: Vec<str> = [package_line(packages[0], look)]
+        all.append_cloned(lines)
+        return std.text.join(all, "\n")
+    }
+    let width: u64 = 0
+    for package in packages { if package.next.is_some() { width = std.num.max(width, (package.version ?? "").len()) } }
+    let news: Vec<Vec<(str, str)>> = []
+    let others: Vec<Vec<(str, str)>> = []
+    for package in packages {
+        let version = package.version.clone() ?? ""
+        if package.next is .Some(next) {
+            news.push([("", package.name.clone()), ("", "$version${" ".repeat(width - version.len())} -> ${look.paint(STRONG, next)}")])
+        } else { others.push([("", package.name.clone()), ("", version), (QUIET, why_not(package))]) }
+    }
+    let parts: Vec<str> = []
+    for (name, rows) in [(versions.clone(), columns(news, look)), (heading.clone(), lines.clone()), ("Without a release", columns(others, look))] {
+        if !rows.is_empty() { parts.push("${look.paint(STRONG, name)}\n${std.text.join(rows, "\n")}") }
+    }
+    std.text.join(parts, "\n\n")
+}
+
+/// One line for each package of a change, such as `  patch  core  Fix the crash.` The largest bump
+/// comes first.
+priv fn change_lines(state: StatusState, has_files: bool, look: Look) -> Vec<str> {
+    let has_names = state.packages.len() > 1
+    let rows: Vec<Vec<(str, str)>> = []
+    for bump in [Option<Bump>.Some(.Major), .Some(.Minor), .Some(.Patch), .None] {
+        let found: Vec<(str, u64)> = []
+        for i in 0..state.changes.len() {
+            let change = state.changes[i]
+            if bump.is_none() && change.packages.is_empty() { found.push(("", i)) }
+            for package in change.packages { if package.bump == bump { found.push((package.name.clone(), i)) } }
+        }
+        found.sort()
+        for (name, i) in found {
+            let change = state.changes[i]
+            let text = visible(change.text[..line_end(change.text, 0)].trim_end())
+            rows.push([
+                if bump is .Some(bump) { (style_of(bump), "$bump") } else { (QUIET, "empty") },
+                ("", if has_names { name.clone() } else { "" }),
+                (QUIET, if has_files { visible(change.file[".toetag/".len()..].clone()) } else { "" }),
+                if text.is_empty() { (QUIET, "needs no release") } else { ("", text) },
+            ])
+        }
+    }
+    columns(rows, look)
+}
+
+/// The color that a bump has everywhere.
+priv fn style_of(bump: Bump) -> str { match bump { .Patch => BLUE, .Minor => GOOD, .Major => BAD } }
+
+/// `rows` as lines with columns below each other. A cell is a style and a text.
+priv fn columns(rows: Vec<Vec<(str, str)>>, look: Look) -> Vec<str> {
+    let widths: Vec<u64> = [0 for _ in 0..4]
+    for row in rows { for i in 0..row.len() { widths[i] = std.num.max(widths[i], row[i].1.str_width()) } }
     let lines: Vec<str> = []
-    for package in change.packages {
-        let bump = package.bump ?? continue
-        let style = match bump { .Patch => "", .Minor => WARNING, .Major => BAD }
-        lines.push("  ${look.paint(style, "$bump")}${if has_names { "  ${package.name}" } else { "" }}$rest")
+    for row in rows {
+        let line = ""
+        let gap: u64 = 2
+        for i in 0..row.len() {
+            let (style, text) = row[i]
+            // A column that is empty in all rows takes no place.
+            if widths[i] == 0 { continue }
+            if !text.is_empty() {
+                line.push("${" ".repeat(gap)}${look.paint(style, text)}")
+                gap = 0
+            }
+            gap += widths[i] - text.str_width()
+            gap += 2
+        }
+        lines.push(line)
     }
     lines
 }

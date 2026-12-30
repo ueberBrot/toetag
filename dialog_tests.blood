@@ -73,6 +73,20 @@ test "add asks only for what is missing" {
     assert typed(three_packages(), AddArgs { packages: [Pick { name: "tools" }] }, "")? == "the package tools has no version, so it gets no release; use one of a, b, core"
 }
 
+test "a bump has the same color in each question and in the summary" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test, std.sys.Env.Empty, FakeTty(80, 20) } {
+        write_demo(demo_files([]))?
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Stdio.Capture.feed_text("$DOWN\rNew.\r\r")
+        run(Args { json: false, command: .Add(AddArgs {}) }, "/repo")?
+        let screen = std.sys.Stdio.Capture.stderr_text()?
+        for part in [
+            "\u{1b}[36m> \u{1b}[0m\u{1b}[34mpatch\u{1b}[0m\u{1b}[36m  a fix\u{1b}[0m\r\n  \u{1b}[32mminor\u{1b}[0m  something new\r\n  \u{1b}[31mmajor\u{1b}[0m  users",
+            "go up?\u{1b}[0m \u{1b}[32mminor\u{1b}[0m", "  \u{1b}[1mdemo\u{1b}[0m  \u{1b}[32mminor\u{1b}[0m\r\n",
+        ] { assert screen.contains(part) }
+    }
+}
+
 test "a key can arrive in pieces" {
     let input = "aä🎉\u{1b}[A\u{1b}OB\u{1b}[1;5C\u{1b}[200~x\ry\u{1b}[201~\u{1b}q\u{1b}[[A\u{1b}\r\u{1b}ä\x7f\x08\x15\x03\t"
     let want: Vec<Key> = [.Text("a"), .Text("ä"), .Text("🎉"), .Up, .Down, .Other, .Text("x\ny"), .Other, .Other, .Other, .Enter, .Other, .Text("ä"), .Back, .Back, .Clear, .Cancel, .Other]

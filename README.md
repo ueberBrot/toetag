@@ -38,8 +38,10 @@ To see what waits for a release:
 ```console
 $ toetag status
 demo 0.0.1 -> 0.0.2
-  patch  warm-island-walks.md  Fix the crash on empty input.
+  patch  Fix the crash on empty input.
 ```
+
+With `--verbose`, it also shows the names of the change files.
 
 To make a release:
 
@@ -165,6 +167,17 @@ In a repo with a `workspace.blood`, `toetag` finds the packages itself. Each one
 
 ```sh
 toetag add --package core:minor --package cli:patch --message "Add a cache."
+```
+
+```console
+$ toetag status
+Next versions
+  cli   0.0.1 -> 0.1.0
+  core  0.0.1 -> 0.1.0
+
+Waiting changes
+  minor  core  Add a cache.
+  patch  cli   Add a cache.
 ```
 
 All packages have the same version, and one tag `v<version>` is for all of them. If you want something else, create `.toetag/config.json`:

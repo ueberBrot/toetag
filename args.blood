@@ -81,12 +81,13 @@ pub struct AddArgs {
     empty: bool = false
 }
 
-@derive(cli.Command, std.Json, std.JsonSchema)
-@std.Json(deny_unknown_fields)
+@derive(cli.Command)
 pub struct StatusArgs {
     /// Fail if this branch has changes since REF, but no new file in .toetag/ and no new version
     @cli.Command(value_name: "REF")
     since: Option<str> = .None
+    /// Show the names of the change files too. With --json, they are always there
+    verbose: bool = false
 }
 
 @derive(Copy, cli.Command, std.Json, std.JsonSchema)

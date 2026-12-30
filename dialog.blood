@@ -41,7 +41,7 @@ priv fn complete(repo: Repo, start: str, given: AddArgs, look: Look) -> AddArgs
     ask_bumps(mut screen, mut args.packages)?
     if args.message.is_none() { args.message = .Some(ask_text(mut screen)?) }
 
-    let lines = ["  ${look.paint(STRONG, pick.name)}  ${if pick.bump is .Some(bump) { "$bump" } else { "" }}" for pick in args.packages]
+    let lines = ["  ${look.paint(STRONG, pick.name)}  ${if pick.bump is .Some(bump) { look.paint(style_of(bump), "$bump") } else { "" }}" for pick in args.packages]
     lines.push("")
     for line in clean(args.message ?? "").lines() { lines.push("  ${visible(line)}") }
     std.sys.Stdio.write_err_bytes("${std.text.join(lines, "\r\n")}\r\n")?
@@ -60,7 +60,9 @@ priv fn note_of(package: Package, is_changed: bool) -> str {
 /// Asks for the bumps of all `picks` that have none.
 priv fn ask_bumps(mut screen: Screen, mut picks: Vec<Pick>) needs { Terminal } fails { Error, std.sys.IoError } {
     if picks.len() == 1 && picks[0].bump.is_none() {
-        let items: Vec<Item> = [Item { name: "patch", note: "a fix" }, Item { name: "minor", note: "something new" }, Item { name: "major", note: "users must change their code" }]
+        let items = [Item { name: "$bump", note: note.clone(), style: style_of(bump) } for (bump, note) in [
+            (Bump.Patch, "a fix"), (.Minor, "something new"), (.Major, "users must change their code"),
+        ]]
         let chosen = choose(mut screen, Menu { question: "How far does the version of ${picks[0].name} go up?", items, has_many: false })?
         picks[0].bump = (try Bump.parse(chosen[0])).ok()
         return
@@ -87,7 +89,8 @@ priv struct Menu {
     trouble: str = ""
 }
 
-priv struct Item { name: str, note: str = "", is_chosen: bool = false }
+/// `style` is the color of the name.
+priv struct Item { name: str, note: str = "", style: str = "", is_chosen: bool = false }
 
 /// The items that fit the filter.
 priv fn shown(menu: Menu) -> Vec<u64> {
@@ -138,7 +141,9 @@ priv fn choose(mut screen: Screen, given: Menu) -> Vec<str> needs { Terminal } f
         let key = next_key(mut screen)?
         if !press(mut menu, key) { continue }
         let chosen = [item.name.clone() for item in menu.items if item.is_chosen]
-        finish(mut screen, menu.question, if chosen.is_empty() { "none" } else { std.text.join(chosen, ", ") })?
+        let style = ACCENT
+        for item in menu.items { if item.is_chosen && !item.style.is_empty() { style = item.style.clone() } }
+        finish(mut screen, menu.question, if chosen.is_empty() { "none" } else { std.text.join(chosen, ", ") }, style)?
         return chosen
     }
 }
@@ -153,7 +158,7 @@ priv fn ask_text(mut screen: Screen) -> str needs { Terminal } fails { Error, st
         trouble = ""
         if key is .Enter {
             if !clean(text).is_empty() {
-                finish(mut screen, question, "")?
+                finish(mut screen, question, "", "")?
                 return text
             }
             trouble = "type a text first"
@@ -177,7 +182,7 @@ priv fn size() -> Size needs { Terminal } {
 /// What a menu looks like: no more lines than the terminal has, and none too long for it.
 priv fn menu_lines(menu: Menu, look: Look, size: Size) -> Vec<str> {
     let shown = shown(menu)
-    let lines: Vec<str> = [title(menu.question, menu.filter, look, size)]
+    let lines: Vec<str> = [title(menu.question, menu.filter, ACCENT, look, size)]
     let page = std.num.clamp(size.rows.saturating_sub(4), 1, 12)
     let first = menu.at / page * page
     for at in first..std.num.min(first + page, shown.len()) {
@@ -185,7 +190,11 @@ priv fn menu_lines(menu: Menu, look: Look, size: Size) -> Vec<str> {
         let mark = if !menu.has_many { "" } else if item.is_chosen { "[x] " } else { "[ ] " }
         let style = if at == menu.at { ACCENT } else if item.is_chosen { GOOD } else { "" }
         let note = if item.note.is_empty() { "" } else { "  ${item.note}" }
-        lines.push(look.paint(style, fit("${if at == menu.at { ">" } else { " " }} $mark${item.name}$note", size.cols)))
+        let start = "${if at == menu.at { ">" } else { " " }} $mark"
+        let line = fit("$start${item.name}$note", size.cols)
+        if item.style.is_empty() || !line.starts_with("$start${item.name}") { lines.push(look.paint(style, line)) } else {
+            lines.push("${look.paint(style, start)}${look.paint(item.style, item.name)}${look.paint(style, line[start.len() + item.name.len()..].clone())}")
+        }
     }
     if shown.is_empty() { lines.push(fit("  nothing has this name; backspace deletes letters", size.cols)) }
     let more = if shown.len() > page { " (${menu.at + 1} of ${shown.len()})" } else { "" }
@@ -196,16 +205,16 @@ priv fn menu_lines(menu: Menu, look: Look, size: Size) -> Vec<str> {
 
 priv fn text_lines(question: str, text: str, trouble: str, look: Look, size: Size) -> Vec<str> {
     let help = if trouble.is_empty() { look.paint(QUIET, fit("  Markdown; pasted lines stay lines; enter goes on, ctrl-c stops", size.cols)) } else { look.paint(BAD, fit("! $trouble", size.cols)) }
-    let lines: Vec<str> = [title(question, "", look, size), help]
+    let lines: Vec<str> = [title(question, "", "", look, size), help]
     let rows = text.split("\n")
     for row in rows[rows.len().saturating_sub(std.num.max(size.rows, 4) - 3)..] { lines.push("> ${fit_end(visible(row), size.cols.saturating_sub(3))}") }
     lines
 }
 
-priv fn title(question: str, answer: str, look: Look, size: Size) -> str {
+priv fn title(question: str, answer: str, style: str, look: Look, size: Size) -> str {
     let plain = fit("? $question", size.cols)
     let rest = fit(visible(answer), size.cols.saturating_sub(plain.str_width() + 1))
-    "${look.paint(STRONG, plain)}${if rest.is_empty() { "" } else { " ${look.paint(ACCENT, rest)}" }}"
+    "${look.paint(STRONG, plain)}${if rest.is_empty() { "" } else { " ${look.paint(style, rest)}" }}"
 }
 
 /// The start of `line` that fits into `cols` columns.
@@ -251,8 +260,8 @@ priv fn draw(mut screen: Screen, lines: Vec<str>, has_cursor: bool) needs { Term
 }
 
 /// Leaves only the question and its answer on the screen.
-priv fn finish(mut screen: Screen, question: str, answer: str) needs { Terminal } fails { std.sys.IoError } {
-    draw(mut screen, [title(question, answer, screen.look, size())], true)?
+priv fn finish(mut screen: Screen, question: str, answer: str, style: str) needs { Terminal } fails { std.sys.IoError } {
+    draw(mut screen, [title(question, answer, style, screen.look, size())], true)?
     std.sys.Stdio.write_err_bytes("\r\n")?
     screen.lines = 0
 }

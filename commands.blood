@@ -24,7 +24,7 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
         .Status(args) => {
             let plan = plan(read_files(repo)?)?
             if args.since is .Some(name) { check_since(repo, plan.packages, name)? }
-            .Status(StatusState { packages: package_states(plan), changes: [change_state(change) for change in plan.changes] })
+            .Status { state: StatusState { packages: package_states(plan), changes: [change_state(change) for change in plan.changes] }, has_files: args.verbose }
         },
         .Version(args) => {
             let plan = plan(read_files(repo)?)?
