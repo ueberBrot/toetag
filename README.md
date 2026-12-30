@@ -1,6 +1,6 @@
 # toetag
 
-A command-line tool that writes the changelog and sets the version of a Blood package. It works like [changesets](https://github.com/changesets/changesets).
+A command-line tool that writes the changelog and sets the version of Blood packages. It works like [changesets](https://github.com/changesets/changesets).
 
 Each change adds a small file that says what changed. A release takes all of these files, picks the next version and writes `CHANGELOG.md`. Branches do not conflict, because each one adds its own file.
 
@@ -67,6 +67,71 @@ Fix the crash on empty input.
 
 You can edit it, for example to add more lines, or write it by hand. The name can be anything that ends with `.md`, except `README.md` and names that start with a dot.
 
+## Pre-releases
+
+To try a release before it is stable, start pre-releases with a name such as `alpha`, `beta`, `rc` or `next`:
+
+```console
+$ toetag pre enter rc
+toetag version now makes pre-releases such as 1.2.3-rc.0; commit .toetag/pre.json
+```
+
+Then go on as before. Each `toetag version` makes the next pre-release: `0.1.0-rc.0`, `0.1.0-rc.1` and so on. The change files stay, because the stable release needs them too. If all is well, run `toetag pre exit` and `toetag version` for the stable `0.1.0`. Its changelog section has all changes since the last stable release.
+
+You can change the name with another `toetag pre enter`, but only to one that comes later in the alphabet. Otherwise, the new version would be lower.
+
+## Workspaces
+
+In a repo with a `workspace.blood`, `toetag` finds all packages itself. Each package has its own `CHANGELOG.md`. A package without a `version` gets no release.
+
+`toetag add` asks which packages changed. With options, or in a script, name each one:
+
+```sh
+toetag add --package core --package cli --bump patch --message "Fix the crash on empty input."
+```
+
+In the folder of a package, `toetag add` takes that package. If the bumps differ, edit the change file:
+
+```md
+---
+"core": minor
+"cli": patch
+---
+```
+
+All packages have the same version and get one tag `v<version>`. Users install a package like this:
+
+```sh
+blood pkg add github:<owner>/<repo>@v<version> --path <folder>
+```
+
+`toetag version` keeps such lines in the README files of the workspace and of the packages up to date.
+
+### Settings
+
+If the packages need different versions, create `.toetag/config.json`:
+
+```json
+{
+  "fixed": [["core", "cli"]],
+  "linked": [["json", "yaml"]],
+  "ignore": ["demo"]
+}
+```
+
+- `fixed`: groups of packages that always have the same version.
+- `linked`: groups of packages that get the same version if they change in the same release.
+- `ignore`: packages that get no release. Their change files wait.
+
+All other packages have their own version, so `{"fixed": []}` makes all of them independent. A package that uses a changed one gets at least a patch, also through other packages. `test_deps` do not count.
+
+The tags are then `<package>-v<version>`. This has a limit in Blood: if two packages of the repo use a third one, a project can install both only from the same commit. Users then take one tag for both:
+
+```sh
+blood pkg add github:<owner>/<repo>@cli-v0.3.0 --path cli
+blood pkg add github:<owner>/<repo>@cli-v0.3.0 --path server
+```
+
 ## Commands
 
 ### `toetag add`
@@ -90,18 +155,18 @@ With `--since main`, it fails if your branch changed other files since it left `
 Uses the biggest bump of all change files. A minor bump turns `0.0.1` into `0.1.0`, and a major bump turns it into `1.0.0`. The command changes these files:
 
 - `package.blood`
-- `README.md`, only the version in `github:<owner>/<package>@v<version>`
+- `README.md`, only the version in install lines such as `github:<owner>/<package>@v<version>`
 - `CHANGELOG.md`, with a new section at the top
 
-It also deletes the change files. If something is wrong, it changes nothing. If you stop it halfway, the next run tells you to restore the files with Git. `CHANGELOG.md` then still has the texts of change files that you did not commit. If `CHANGELOG.md` is new, delete it last.
+In a workspace, it does this for each package that gets a new version. It also deletes the change files. If something is wrong, it changes nothing. If you stop it halfway, the next run tells you to restore the files with Git. `CHANGELOG.md` then still has the texts of change files that you did not commit. If `CHANGELOG.md` is new, delete it last.
 
 ### `toetag tag`
 
-Creates the tag `v<version>` on the current commit, or does nothing if it is already there. It refuses if changes in `.toetag/` still wait for a release, if some files are not committed, or if the tag exists on another commit.
+Creates the tag `v<version>` on the current commit, or does nothing if it is already there. With independent versions, it creates the missing tags of all packages. It refuses if changes in `.toetag/` still wait for a release, if some files are not committed, if the tag exists on another commit, or if the changelog has no section for the version.
 
 ### `toetag notes [VERSION]`
 
-Prints the changelog section of a version, such as `0.0.2` or `v0.0.2`. Without a version, it takes the current one.
+Prints the changelog section of a version, such as `0.0.2` or `v0.0.2`. Without a version, it takes the current one. In a workspace, it prints the sections of all packages with this version. For only one package, use its name or a tag such as `cli-v0.3.0`.
 
 ## In GitHub Actions
 
@@ -136,9 +201,8 @@ Use the changelog as the text of a GitHub release, in a workflow that runs when 
 
 ## Limits
 
-- One package per repo. A `workspace.blood` is an error.
 - In `CHANGELOG.md`, each version must have a heading such as `## 0.0.1`.
-- No prerelease versions, such as `1.0.0-beta.1`.
+- Versions such as `1.0.0+build.5` are an error.
 
 ## License
 

@@ -109,6 +109,8 @@ test "wrong settings and names say what to do" {
     assert versions(Files { workspace: true, packages: [member("a", "0.0.1", ""), Source { dir: "b", ..member("a", "0.0.1", "") }] }) == "two packages have the name a; rename one of them"
     assert versions(Files { workspace: true, packages: [member("a", "", "")] }) == "no package of the workspace has a version; add version: \"0.0.0\" to its package.blood"
     assert versions(Files { pre: .Some("{}"), ..demo_files([]) }).starts_with(".toetag/pre.json is not valid: ")
+    let lower = Files { workspace: true, packages: [member("a", "1.0.0-rc.0", "")], pre: .Some("{\"tag\":\"beta\"}"), changes: [("x.md", change_file("a: patch", "x"))] }
+    assert versions(lower) == "the next version 1.0.0-beta.0 is not higher than 1.0.0-rc.0; choose a name that comes later in the alphabet for toetag pre enter"
 }
 
 test "a package can use one in a folder with another name" {
@@ -217,8 +219,8 @@ test "pre-releases end in the same release as all changes at once" {
                     if package.next is .Some(next) && (package.version is .Some(version) && next <= version || !next.pre.as_str().starts_with("rc.")) { return false }
                 }
                 files = applied(files, step.edits)
-                // The same changes give no second pre-release.
-                if !plan(files)?.edits.is_empty() { return false }
+                // The same changes do not wait any more, and give no second pre-release.
+                if !plan(files)?.edits.is_empty() || !plan(files)?.changes.is_empty() { return false }
             }
             files.pre = .Some((files.pre ?? "").replace("\"exit\":false", "\"exit\":true").replace("{\"tag\":\"rc\"}", "{\"tag\":\"rc\",\"exit\":true}"))
             let stable = applied(files, plan(files)?.edits)

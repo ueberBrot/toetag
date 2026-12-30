@@ -59,7 +59,6 @@ priv fn plan(files: Files) -> Plan fails { Error } {
     // A package gets a bump from its own changes, and at least a patch if it uses one that changes.
     let bumps = [Option<Bump>.None for _ in packages]
     for change in released {
-        if used.contains(change.file) { continue }
         for (name, bump) in change.bumps {
             let i = index_of(packages, name) ?? continue
             bumps[i] = std.num.max(bumps[i], .Some(bump))
