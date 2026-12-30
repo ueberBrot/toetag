@@ -61,6 +61,8 @@ def answer(method, path, query, body, state):
     if found := re.fullmatch(f"{REPO}/git/matching-refs/(.+)", path):
         lines = git("for-each-ref", "--format=%(refname) %(objectname)").splitlines()
         return 200, [{"ref": line.split()[0], "object": {"sha": line.split()[1]}} for line in lines if line.startswith("refs/" + found[1])]
+    if found := re.fullmatch(f"{REPO}/git/ref/(.+)", path):
+        return 200, {"object": {"sha": git("rev-parse", "refs/" + found[1])}}
     if path == f"{REPO}/git/refs" and method == "POST":
         git("update-ref", body["ref"], body["sha"], "0" * 40)
         return 201, {}
@@ -74,6 +76,8 @@ def answer(method, path, query, body, state):
     if path == f"{REPO}/pulls" and method == "POST":
         if state.get("forbid_pulls"):
             return 403, {"message": "GitHub Actions is not permitted to create or approve pull requests."}
+        if any(p["state"] == "open" and p["owner"] == "me" and p["head"] == body["head"] for p in state["pulls"]):
+            return 422, {"message": "A pull request already exists."}
         pull = {"number": number(), "state": "open", "owner": "me", **body}
         state["pulls"].append(pull)
         return 201, pull

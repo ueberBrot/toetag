@@ -5,9 +5,11 @@ on:
     branches: [main]
     paths:
       - ".github/**"
+      - "action.yml"
   pull_request:
     paths:
       - ".github/**"
+      - "action.yml"
   workflow_dispatch:
 
 permissions:

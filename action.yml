@@ -11,7 +11,7 @@ inputs:
     description: With false, the action creates no release. The output `next` says if one is due, so that other jobs can build its files first.
     default: "true"
   files:
-    description: Files for the GitHub release, one path or pattern in each line. The release becomes public when all of them are there.
+    description: Files for the GitHub release, one path or pattern in each line, from the root folder of the repo. The release becomes public when all of them are there.
     default: ""
   version-script:
     description: Shell commands to run after `toetag version`, for example to change the version in other files.
@@ -21,10 +21,10 @@ inputs:
     default: ""
 outputs:
   next:
-    description: "`version` if there is a release pull request, `release` if a release is due or was created, or else `nothing`."
+    description: "`version` if there is a release pull request, `release` if a release is due or was created, or else `nothing`. Empty for a pull request."
     value: ${{ steps.toetag.outputs.next }}
   tags:
-    description: The tags of the releases that are due or were created, with spaces between them.
+    description: The tags for `next`, with spaces between them. For `version`, they do not exist yet.
     value: ${{ steps.toetag.outputs.tags }}
 runs:
   using: composite

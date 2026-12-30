@@ -102,6 +102,11 @@ expect 'refuses a link' 1 'is a symbolic link' sh "$root/install.sh" --bin-dir "
 mkdir "$temp/locked" && chmod 555 "$temp/locked"
 [ "$(id -u)" = 0 ] || expect 'refuses a locked folder' 1 "can't write to" sh "$root/install.sh" --bin-dir "$temp/locked/bin" --from "$temp/good"
 
+# shellcheck disable=SC2329
+from_other_folder() { (cd "$temp" && env CDPATH="$temp/other" sh "$root/install.sh" --bin-dir relative "$@"); }
+mkdir -p "$temp/other/relative"
+expect 'CDPATH does not change the folder' 0 "in $temp/relative" from_other_folder --from "$temp/good"
+
 # A stop in the middle of the download, by the installer itself.
 fake stop curl <<<$'#!/bin/sh\nkill -TERM $PPID\nsleep 1\nexit 1'
 expect 'a stop changes nothing' 1 '' with stop install

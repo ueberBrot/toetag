@@ -79,9 +79,9 @@ The first part has the name of the package and `patch`, `minor` or `major`. The 
 | `toetag notes [VERSION]` | Prints the changelog of a version |
 | `toetag pre enter <NAME>`, `toetag pre exit` | Starts and ends pre-releases |
 | `toetag mcp` | Lets an agent use these commands |
-| `toetag upgrade` | Installs the latest release |
+| `toetag upgrade` | Installs the latest stable release |
 
-`toetag <command> --help` has the details. With `--json`, the commands print their answer or their error as one line of JSON.
+`toetag <command> --help` has the details. With `--json`, all commands except `mcp` and `upgrade` print their answer or their error as one line of JSON.
 
 ### Agents
 
@@ -147,7 +147,7 @@ GitHub does not start other workflows by itself for what this action does:
 - In the release pull request, select "Approve workflows to run" to start your checks.
 - The new tag and the new release start no workflow. To add files to the release, build them in this workflow and use the input `files`.
 
-If a run stops halfway, run it again. It creates only what is missing. [action.yml](action.yml) describes all inputs and outputs.
+Merge the release pull request only after the action added the newest changes of `main`. If a run stops or GitHub cancels it, run it again. It creates only what is missing. [action.yml](action.yml) describes all inputs and outputs.
 
 ## Pre-releases
 
@@ -185,6 +185,7 @@ With `fixed` or `linked`, all other packages have their own versions, and the ta
 
 ## Limits
 
+- The action works only if the package or the workspace is in the root folder of the repo.
 - Each version in `CHANGELOG.md` needs a heading such as `## 0.0.1`.
 - Versions with build metadata, such as `1.0.0+build.5`, are an error.
 - With own versions, a project can install two packages that share a third one only from the same commit. Use one tag for both, such as `github:<owner>/<repo>@cli-v0.3.0`.

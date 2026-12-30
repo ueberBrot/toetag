@@ -56,7 +56,10 @@ priv fn git_path(repo: Repo, dir: str, name: str) -> str needs { Git } fails { E
     let path = std.path.relative(git_root(repo)?, std.path.join(folder, name))
     if path.is_ascii() { return path }
     // macOS has two ways to write letters such as `ä`, and Git changes one into the other.
-    let prefix = git_text(folder, ["rev-parse", "--show-prefix"])?
+    // With these options, Git does not look for a repo in the folder of the package.
+    let root = git_root(repo)?
+    let out = git(folder, ["--git-dir=$root/.git", "--work-tree=$root", "rev-parse", "--show-prefix"])?
+    let prefix = read_answer(out, "rev-parse")? ?? ""
     "${prefix.strip_suffix("\n") ?? prefix}$name"
 }
 

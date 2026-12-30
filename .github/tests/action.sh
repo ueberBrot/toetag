@@ -14,6 +14,7 @@ git config --global user.name test
 git config --global user.email test@example.invalid
 git config --global init.defaultBranch main
 git config --global protocol.file.allow always
+git config --global core.safecrlf false
 
 check() {
 	if [ "$2" = "$3" ]; then
@@ -48,17 +49,27 @@ one_package() {
 change() { mkdir -p .toetag && printf -- '---\n"%s": %s\n---\n\n%s\n' "$2" "$3" "$4" >".toetag/$1.md"; }
 work() { (cd "$temp/work" && git pull --quiet && "$@" && push "$*"); }
 # As the button of the pull request.
-merge() { repo update-ref refs/heads/main "$(repo rev-parse toetag/release-main)"; }
+merge() {
+	work git merge --quiet --no-edit origin/toetag/release-main
+	set_state '.pulls |= map(if .owner == "me" then .state = "closed" else . end)'
+}
 repo() { git -C "$temp/repo" "$@" 2>/dev/null || true; }
 state() { jq -r "$1" "$temp/state"; }
+set_state() {
+	jq "$1" "$temp/state" >"$temp/state.new"
+	mv "$temp/state.new" "$temp/state"
+}
 
-# run <event> [NAME=value...]: runs the action in a new clone, as in a workflow.
+# run <event> [NAME=value...]: runs the action in a new clone, as in a workflow. The clone is at the
+# commit `at`, or at the newest one.
+at=HEAD
 run() {
 	local event=$1
 	shift
 	rm -rf "$temp/clone" "$temp/runner"
 	mkdir "$temp/runner"
 	git clone --quiet "$temp/repo" "$temp/clone"
+	git -C "$temp/clone" checkout --quiet --detach "$(repo rev-parse "$at")"
 	: >"$temp/output"
 	code=0
 	log=$(cd / && env GITHUB_EVENT_NAME="$event" GITHUB_WORKSPACE="$temp/clone" GITHUB_REPOSITORY=me/demo GITHUB_REF_NAME=main \
@@ -100,8 +111,7 @@ check 'a second run keeps the commit' "$code $(repo rev-parse toetag/release-mai
 check 'and the pull request' "$(state '.pulls | length')" 1
 
 # A stranger has a branch with the same name.
-jq '.pulls = [{number: 1, state: "open", owner: "stranger", head: "toetag/release-main", base: "main", title: "x", body: "x"}] + .pulls' "$temp/state" >"$temp/state.new"
-mv "$temp/state.new" "$temp/state"
+set_state '.pulls = [{number: 1, state: "open", owner: "stranger", head: "toetag/release-main", base: "main", title: "x", body: "x"}] + .pulls'
 work change b demo minor 'Add b.'
 run push
 check 'another change updates the pull request' "$code $(state '.pulls | map("\(.number) \(.title)") | join(",")')" '0 1 x,2 Release v0.1.0'
@@ -121,9 +131,8 @@ has 'and its name is no command in the log' "$log" 'dist/## [none]-*'
 echo 'POST /repos/me/demo/upload' >"$temp/state.fail"
 run push INPUT_FILES="$temp/dist/*.gz"
 check 'an upload that fails leaves nothing' "$code $(state '.releases | length') $(repo tag)" '1 0 '
-jq '.releases = [{id: 50, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "github-actions[bot]"}}, {id: 51, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "me"}}]' "$temp/state" >"$temp/state.new"
-mv "$temp/state.new" "$temp/state"
-run push INPUT_FILES="$temp/dist/one.tar.gz"$'\n\n'"$temp/dist/t*.gz"
+set_state '.releases = [{id: 50, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "github-actions[bot]"}}, {id: 51, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "me"}}]'
+run push INPUT_FILES="$temp/dist/one.tar.gz"$'\n\n'"$temp/dist/*.gz"
 check 'the next run creates the release' "$code $out" '0 next=release tags=v0.1.0 '
 check 'with all files, and without the old draft' "$(state '.releases | map("\(.id) \(.tag_name) \(.name) \(.draft) \(.prerelease) \([.assets[].name] | sort | join("+"))") | join(",")')" \
 	"51 v0.1.0 null true null ,$(state '.releases[1].id') v0.1.0 v0.1.0 false false one.tar.gz+two.tar.gz"
@@ -165,13 +174,42 @@ for wrong in GITHUB_EVENT_NAME=pull_request_target:'does not support the event p
 	has 'and says why' "$log" "${wrong#*:}"
 done
 work change e demo patch 'Fix e.'
-jq '.forbid_pulls = true | .pulls = []' "$temp/state" >"$temp/state.new"
-mv "$temp/state.new" "$temp/state"
+set_state '.forbid_pulls = true | .pulls = []'
 run push
 has 'names the setting for pull requests' "$code $log" 'allow GitHub Actions to create and approve pull requests'
 work sh -c 'printf nonsense >.toetag/bad.md'
 run push
 has 'a wrong change file stops it' "$code $log" '.toetag/bad.md does not start with a line ---'
+
+echo '# An old release pull request'
+start one_package
+work change a demo patch 'Fix a.'
+run push
+old=$(repo rev-parse main)
+work change b demo minor 'Add b.'
+run push
+new=$(repo rev-parse toetag/release-main)
+at=$old run push
+check 'a run for an old commit changes nothing' "$code $out $(state '.pulls | map(.title) | join(",")')" '0 next=nothing  Release v0.1.0'
+check 'also not the branch' "$(repo rev-parse toetag/release-main)" "$new"
+work rm .toetag/a.md .toetag/b.md
+at=$old run push
+check 'nor does it close the pull request' "$code $(state '.pulls | map(.state) | join(",")')" '0 open'
+run push
+check 'without changes, the pull request closes' "$code $out $(state '.pulls | map(.state) | join(",")')" '0 next=nothing  closed'
+work change c demo patch 'Fix c.'
+run push
+check 'and the next change opens a new one' "$code $(state '.pulls | map("\(.state) \(.title)") | join(",")')" '0 closed Release v0.1.0,open Release v0.0.2'
+work change d demo patch 'Fix d.'
+merge
+run push
+check 'a merge before the last update releases later' "$code $out $(state '.pulls[-1].title')" '0 next=version tags=v0.0.3  Release v0.0.3'
+has 'with a warning' "$log" '::warning::v0.0.2 has no tag.'
+repo tag v0.0.2 main~1
+merge
+repo tag v0.1.0 main~1
+run push
+check 'a lower version is not the latest one' "$code $(state '.releases[-1] | "\(.tag_name) \(.prerelease) \(.make_latest)"')" '0 v0.0.3 false false'
 
 echo '# Pull requests'
 start one_package
@@ -191,8 +229,17 @@ run push INPUT_VERSION_SCRIPT=$'cp package.blood copy.txt\n[ -z "${GH_TOKEN:-}${
 check 'the version script changes more' "$code $(repo show toetag/release-main:copy.txt | grep -c 0.0.2) $(repo ls-tree toetag/release-main other.txt | cut -c1-6)" '0 1 100755'
 run push INPUT_VERSION_SCRIPT=$'false\ntrue'
 check 'a version script that fails stops it' "$code" 1
-run push INPUT_VERSION_SCRIPT='ln -sf /etc/hosts other.txt'
-has 'a link is refused' "$code $log" 'the version script can only change text files, and no links'
+run push INPUT_VERSION_SCRIPT='ln -sf package.blood other.txt'
+check 'a link stays a link' "$code $(repo ls-tree toetag/release-main other.txt | cut -c1-6) $(repo show toetag/release-main:other.txt)" '0 120000 package.blood'
+run push INPUT_VERSION_SCRIPT='printf "\377" >other.txt'
+has 'a file that is no text is refused' "$code $log" 'the version script can only change text files'
+
+start one_package
+work sh -c 'echo "* text eol=crlf" >.gitattributes'
+work change a demo patch x
+run push
+check 'the files are as Git has them' "$code $(repo diff --name-status main toetag/release-main | tr '\t\n' '  ')$(repo show toetag/release-main:README.md | tr '\r' R)" \
+	'0 D .toetag/a.md A CHANGELOG.md M README.md M package.blood blood pkg add github:me/demo@v0.0.2'
 
 echo '# A long text'
 start one_package

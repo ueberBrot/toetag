@@ -59,6 +59,8 @@ checksum() {
 version_of() { "$1" --version </dev/null 2>/dev/null || true; }
 
 main() {
+	# With it, `cd` could go to another folder.
+	unset CDPATH
 	version='' folder='' source=''
 	while [ $# -gt 0 ]; do
 		case $1 in
@@ -81,7 +83,7 @@ main() {
 	folder=${folder:-${HOME:?}/.local/bin}
 	system=$(find_system)
 
-	mkdir -p -- "$folder" 2>/dev/null && [ -w "$folder" ] || die "you can't write to $folder; choose another folder with --bin-dir"
+	mkdir -p -- "$folder" 2>/dev/null && [ -w "$folder" ] || die "you can't write to $folder; change its permissions, or run install.sh with another --bin-dir"
 	folder=$(cd -- "$folder" && pwd)
 	program=$folder/toetag
 	[ ! -L "$program" ] || die "$program is a symbolic link; delete it, or choose another folder with --bin-dir"
@@ -104,7 +106,7 @@ main() {
 	[ ${#expected} -eq 64 ] || die "the release has no checksum for $archive; nothing was installed"
 	[ "$(checksum "$stage/$archive")" = "$expected" ] || die 'the download does not have the checksum of the release; nothing was installed'
 
-	tar -xzf "$stage/$archive" -C "$stage" toetag || die "$archive has no toetag; nothing was installed"
+	tar -xzof "$stage/$archive" -C "$stage" toetag || die "$archive has no toetag; nothing was installed"
 	new=$(version_of "$stage/toetag")
 	case $new in
 	'toetag '*) ;;
@@ -113,7 +115,7 @@ main() {
 	[ -z "$version" ] || [ "$new" = "toetag $version" ] || die "the release $version has another version inside: $new; nothing was installed"
 
 	old=$(version_of "$program")
-	if cmp -s "$stage/toetag" "$program"; then
+	if [ -f "$program" ] && [ "$(checksum "$stage/toetag")" = "$(checksum "$program")" ]; then
 		say "$new is already installed in $folder"
 	else
 		mv -f "$stage/toetag" "$program"

@@ -116,8 +116,7 @@ priv fn hint_of(answer: Answer) -> Option<str> {
     match answer {
         .Release(state) => if state.note.is_some() || state.dry_run || state.files.is_empty() { state.note.clone() } else { .Some("commit these files, then run toetag tag") },
         .Tags(state) => {
-            let news = [tag.name.clone() for tag in state.tags if tag.state == .Created]
-            if news.is_empty() { .None } else { .Some("to release, run git push origin ${std.text.join(news, " ")}") }
+            if state.tags.any({ tag => tag.state == .Created }) { .Some("to release, run git push --follow-tags") } else { .None }
         },
         .Pre(_) => .Some("commit $PRE"),
         _ => .None,

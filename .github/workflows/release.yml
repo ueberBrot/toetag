@@ -9,6 +9,7 @@ permissions: {}
 # Two runs at the same time could both change the pull request or the release.
 concurrency:
   group: release
+  queue: max
 
 defaults:
   run:
@@ -89,6 +90,7 @@ jobs:
           name: toetag-${{ matrix.system }}
           path: toetag-${{ matrix.system }}.tar.gz
           if-no-files-found: error
+          overwrite: true
 
   release:
     name: Release

@@ -116,7 +116,7 @@ priv fn without_colors(text: str) -> str {
 }
 
 priv fn is_safe(text: str) -> bool {
-    !text.contains("\u{1b}") && !text.contains("\u{202e}") && !text.contains("##[") && !text.lines().any({ line => line.starts_with("::") })
+    !text.contains("\u{1b}") && !text.contains("\u{202e}") && !text.contains("##[") && !text.lines().any({ line => line.trim_view().starts_with("::") })
 }
 
 test "text from strangers can't control a terminal or a workflow" {

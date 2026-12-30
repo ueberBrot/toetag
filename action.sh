@@ -2,7 +2,7 @@
 # The steps of action.yml. All texts from the repo stay data: they are never a part of a command.
 set -euo pipefail
 
-# Only `gh` gets the token.
+# So that no other program gets the token by accident.
 token=$INPUT_TOKEN
 unset INPUT_TOKEN
 repo=repos/$GITHUB_REPOSITORY
@@ -56,14 +56,16 @@ commit_changes() {
 		if [ "$status" = D ]; then
 			jq -n --arg path "$path" '{$path, mode: "100644", type: "blob", sha: null}'
 		else
-			jq -n --arg path "$path" --arg mode "$mode" --rawfile content "$next/$path" '{$path, $mode, type: "blob", $content}'
+			# As Git has it, because a setting such as `eol=crlf` changes the file on the disk.
+			git -C "$next" cat-file blob ":$path" >"$temp/blob"
+			jq -n --arg path "$path" --arg mode "$mode" --rawfile content "$temp/blob" '{$path, $mode, type: "blob", $content}'
 		fi
 	done < <(git -C "$next" diff --cached --raw --no-renames --no-abbrev -z HEAD) |
 		jq -s --arg base "$(git rev-parse "$head^{tree}")" '{base_tree: $base, tree: .}' >"$temp/tree.json"
 
 	# The API takes only text files, so make sure that nothing changed on the way.
 	[ "$(github api "$repo/git/trees" --input "$temp/tree.json" --jq .sha)" = "$tree" ] ||
-		die 'GitHub got other files than toetag wrote; the version script can only change text files, and no links'
+		die 'GitHub got other files than toetag wrote; the version script can only change text files'
 	# Without an author, GitHub signs the commit for the owner of the token.
 	commit=$(github api "$repo/git/commits" -f "message=$title" -f "tree=$tree" -f "parents[]=$head" --jq .sha)
 	# In one step, because GitHub closes a pull request without a commit.
@@ -74,8 +76,14 @@ commit_changes() {
 	fi
 }
 
+# The number of the open pull request, or nothing. With the owner in `head`, one from a fork can't
+# take its place.
+find_pull_request() {
+	github api -X GET "$repo/pulls" -f state=open -f "base=$GITHUB_REF_NAME" -f "head=${GITHUB_REPOSITORY%%/*}:$branch" --jq '.[0].number // empty'
+}
+
 open_pull_request() {
-	local branch=toetag/release-$GITHUB_REF_NAME title body=$temp/body.md number tag
+	local title body=$temp/body.md number tag
 	title="Release ${tags// /, }"
 	[ ${#title} -le 200 ] || title='Release the next versions'
 	commit_changes "$branch" "$title"
@@ -91,8 +99,7 @@ open_pull_request() {
 		{ printf '\n# %s\n\n' "$tag" && cat "$temp/notes.md"; } >>"$body"
 	done
 
-	# With the owner in `head`, a pull request from a fork can't take the place of this one.
-	number=$(github api -X GET "$repo/pulls" -f state=open -f "base=$GITHUB_REF_NAME" -f "head=${GITHUB_REPOSITORY%%/*}:$branch" --jq '.[0].number // empty')
+	number=$(find_pull_request)
 	if [ -n "$number" ]; then
 		github api -X PATCH "$repo/pulls/$number" -f "title=$title" -F "body=@$body" --silent
 		say "updated the pull request $number: $title"
@@ -101,6 +108,22 @@ open_pull_request() {
 			die 'GitHub did not create the pull request; in Settings > Actions > General, allow GitHub Actions to create and approve pull requests'
 		say "opened the pull request $number: $title"
 	fi
+}
+
+# Without this, somebody could still merge a release of changes that are not there any more.
+close_pull_request() {
+	local number
+	number=$(find_pull_request)
+	[ -n "$number" ] || return 0
+	github api -X PATCH "$repo/pulls/$number" -f state=closed --silent
+	say "closed the pull request $number, because no change waits for a release"
+}
+
+# A run for an old commit must not touch the pull request. The run for the newest one does it.
+is_newest() {
+	local newest
+	newest=$(github api "$repo/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) || die "GitHub did not give the newest commit of $GITHUB_REF_NAME"
+	[ "$newest" = "$head" ]
 }
 
 has_release() {
@@ -112,7 +135,7 @@ has_release() {
 }
 
 create_release() {
-	local tag=$1 options=() draft at
+	local tag=$1 options=() draft at highest
 	at=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)
 	if [ -n "$at" ]; then
 		[ "$at" = "$head" ] || die "the tag $tag is on another commit and has no GitHub release; create it with: gh release create $tag --verify-tag"
@@ -120,28 +143,34 @@ create_release() {
 	else
 		options+=(--target "$head")
 	fi
-	if [[ $tag =~ v[0-9]+\.[0-9]+\.[0-9]+- ]]; then options+=(--prerelease --latest=false); fi
+	# GitHub shows the release that came last as the latest one, also if it has a lower version.
+	highest=$({ git tag --list "${tag%v*}v*" | grep -xE "${tag%v*}v[0-9.]+" || true; echo "$tag"; } | sort -V | tail -n 1)
+	if [[ $tag =~ v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
+		options+=(--prerelease --latest=false)
+	elif [ "$highest" != "$tag" ]; then
+		options+=(--latest=false)
+	fi
 	# An interrupted run can leave a draft.
 	for draft in $(github api --paginate "$repo/releases" --jq ".[] | select(.draft and .tag_name == \"$tag\" and .author.login == \"github-actions[bot]\") | .id"); do
 		github api -X DELETE "$repo/releases/$draft" --silent
 	done
 	write_notes "$tag" 120000 "$temp/notes.md"
 	# With files, `gh` makes a draft, uploads them, and then makes the release public.
-	github release create "$tag" --title "$tag" --notes-file "$temp/notes.md" "${options[@]}" ${files[@]+"${files[@]}"}
+	github release create "$tag" --title "$tag" --notes-file "$temp/notes.md" "${options[@]}" ${files[@]+"${files[@]}"} ||
+		die "GitHub did not create the release $tag; run this workflow again. If the files in .github/workflows changed on the default branch since then, GitHub refuses it for this token, so create it yourself: gh release create $tag --target $head"
 	say "created the release $tag"
 }
 
 find_files() {
 	local line path
 	files=()
+	: >"$temp/files"
 	while IFS= read -r line; do
 		[ -n "$line" ] || continue
-		local found=()
-		# A pattern that finds nothing is a mistake.
-		while IFS= read -r path; do found+=("$path"); done < <(compgen -G "$line" || true)
-		[ ${#found[@]} -gt 0 ] || die "there is no file $line for the release"
-		files+=("${found[@]}")
+		compgen -G "$line" >>"$temp/files" || die "there is no file $line for the release"
 	done <<<"$1"
+	# Two patterns can find the same file.
+	while IFS= read -r path; do files+=("$path"); done < <(sort -u "$temp/files")
 }
 
 check_pull_request() {
@@ -154,7 +183,9 @@ release() {
 	head=$(git rev-parse HEAD)
 	# In a copy, so that later steps find the files as they were.
 	next=$temp/next
-	git worktree add --quiet --detach "$next" HEAD
+	branch=toetag/release-$GITHUB_REF_NAME
+	# Without the files of Git LFS, because Git has no password here.
+	GIT_LFS_SKIP_SMUDGE=1 git worktree add --quiet --detach "$next" HEAD
 
 	local before after tag
 	before=$(cd "$next" && "$program" tag --list 2>/dev/null) || before=
@@ -163,8 +194,13 @@ release() {
 	if [ "$before" != "$after" ]; then
 		for tag in $before; do
 			git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null ||
-				printf '::warning::%s has no tag. If its release failed, run that workflow again.\n' "$tag"
+				printf '::warning::%s has no tag. If its run stopped or was canceled, run it again. If you merged its pull request before this action added the newest changes, the next release replaces it.\n' "$tag"
 		done
+		if ! is_newest; then
+			say "there is a newer commit on $GITHUB_REF_NAME, and its run updates the pull request"
+			output next nothing
+			return
+		fi
 		if [ -n "$INPUT_VERSION_SCRIPT" ]; then (cd "$next" && bash -euo pipefail -c "$INPUT_VERSION_SCRIPT"); fi
 		tags=$(new_words "$after" "$before")
 		open_pull_request
@@ -176,6 +212,7 @@ release() {
 	tags=
 	for tag in $after; do has_release "$tag" || tags="$tags $tag"; done
 	tags=${tags# }
+	if is_newest; then close_pull_request; fi
 	if [ -z "$tags" ]; then
 		say 'there is nothing to release'
 		output next nothing
