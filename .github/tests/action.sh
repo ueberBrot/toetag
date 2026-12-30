@@ -183,6 +183,7 @@ has 'a wrong change file stops it' "$code $log" '.toetag/bad.md does not start w
 
 echo '# An old release pull request'
 start one_package
+first=$(repo rev-parse main)
 work change a demo patch 'Fix a.'
 run push
 old=$(repo rev-parse main)
@@ -192,9 +193,9 @@ new=$(repo rev-parse toetag/release-main)
 at=$old run push
 check 'a run for an old commit changes nothing' "$code $out $(state '.pulls | map(.title) | join(",")')" '0 next=nothing  Release v0.1.0'
 check 'also not the branch' "$(repo rev-parse toetag/release-main)" "$new"
-work rm .toetag/a.md .toetag/b.md
-at=$old run push
+at=$first run push
 check 'nor does it close the pull request' "$code $(state '.pulls | map(.state) | join(",")')" '0 open'
+work rm .toetag/a.md .toetag/b.md
 run push
 check 'without changes, the pull request closes' "$code $out $(state '.pulls | map(.state) | join(",")')" '0 next=nothing  closed'
 work change c demo patch 'Fix c.'
