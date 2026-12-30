@@ -10,7 +10,7 @@ priv fn git(dir: str, args: Vec<str>) -> std.sys.Output needs { Git } fails { Er
     let words: Vec<str> = []
     if !foreign.is_empty() {
         words.push("env")
-        for name in foreign { words.append_cloned(["-u", name.clone()]) }
+        for name in foreign { words.append_move(["-u", name.clone()]) }
     }
     words.push("git")
     words.append_cloned(args)
@@ -26,11 +26,11 @@ priv fn git_text(dir: str, args: Vec<str>) -> str needs { Git } fails { Error, s
     read_answer(git(dir, args)?, command)? ?? fail Error { message: "git $command failed; run git status to see if the repo is all right" }
 }
 
-/// The output of a `git` command that ends with code 1, or without a message, if it finds nothing.
+/// The output of a `git` command that ends without a message if it finds nothing.
 priv fn read_answer(out: std.sys.Output, command: str) -> Option<str> fails { Error } {
     match out.status {
         .Code(0) => .Some(out.stdout.clone()),
-        .Code(1) => .None,
+        .Signal(_) | .Unknown => fail Error { message: "git $command stopped with ${out.status}; try again" },
         _ => {
             let lines = [line.trim() for line in out.stderr.lines() if !line.trim_view().is_empty()]
             if lines.is_empty() { return .None }
@@ -53,12 +53,12 @@ priv fn git_root(repo: Repo) -> str fails { Error } {
 /// The path of `name` in the folder `dir` of the repo, as Git has it.
 priv fn git_path(repo: Repo, dir: str, name: str) -> str needs { Git } fails { Error, std.sys.IoError } {
     let folder = std.path.join(repo.dir, dir)
-    let path = std.path.relative(git_root(repo)?, std.path.join(folder, name))
+    let root = git_root(repo)?
+    let path = std.path.relative(root, std.path.join(folder, name))
     if path.is_ascii() { return path }
     // macOS has two ways to write letters such as `ä`, and Git changes one into the other.
     // With these options, Git does not look for a repo in the folder of the package.
-    let root = git_root(repo)?
     let out = git(folder, ["--git-dir=$root/.git", "--work-tree=$root", "rev-parse", "--show-prefix"])?
-    let prefix = read_answer(out, "rev-parse")? ?? ""
+    let prefix = read_answer(out, "rev-parse")? ?? fail Error { message: "git rev-parse failed; run git status to see if the repo is all right" }
     "${prefix.strip_suffix("\n") ?? prefix}$name"
 }

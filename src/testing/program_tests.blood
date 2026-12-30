@@ -539,12 +539,12 @@ priv fn verify_hostile(s: Sandbox) needs { World } fails { std.sys.IoError, std.
         assert git_out(s, ["status", "--porcelain"])? == ""
     }
     // `MemFs` has no permissions, so this undoes a release on the disk, after each step.
-    std.sys.Process.run(command_in(s, ".toetag", ["chmod", "700", "a.md"]))?
+    std.sys.Process.run(command_in(s, ".toetag", ["chmod", "777", "a.md"]))?
     let undone: u64 = 0
     loop {
         let failed = provide { FailAt(undone, std.u64.MAX) } { try { answer(.Version(VersionArgs {}), s.dir)?; false } catch { Error { .. } | std.sys.IoError { .. } => true } }
         if !failed { break }
-        assert std.sys.Fs.lstat("${s.dir}/.toetag/a.md")?.mode & 511 == 448
+        assert std.sys.Fs.lstat("${s.dir}/.toetag/a.md")?.mode & 511 == 511
         undone += 1
     }
     assert undone > 5

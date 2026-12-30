@@ -1,12 +1,8 @@
 /// Files in memory, also with a disk that fails.
 namespace toetag
 
-priv fn found(start: str) -> str needs { std.sys.Fs } {
-    try { find_repo(start)?.dir } catch { Error { message } => message, std.sys.IoError { path, .. } => path }
-}
-
 test "the package is found from a folder below it" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
+    provide { std.sys.MemFs } {
         write_demo(demo_files([]))?
         std.sys.Fs.make_dir_all("/repo/a/b")?
         assert find_repo("/repo/a/b")?.dir == "/repo"
@@ -15,10 +11,12 @@ test "the package is found from a folder below it" {
         assert find_repo("/repo/a/b")?.git == .Some("/repo")
         std.sys.write_text("/repo/workspace.blood", "")?
         for start in ["/repo", "/repo/a/b"] { assert find_repo(start)?.dir == "/repo" && find_repo(start)?.workspace }
+        std.sys.write_text("/repo/a/workspace.blood", "")?
+        assert find_repo("/repo/a/b")?.dir == "/repo/a"
         // The search does not leave the Git repo.
         std.sys.write_text("/package.blood", "")?
         std.sys.Fs.make_dir_all("/other/.git")?
-        assert found("/other")
+        assert try { find_repo("/other")?.dir } catch { Error { message } => message, _ => ? }
             == "no package.blood here or in a folder above; run toetag in a Blood package"
     }
 }
@@ -93,8 +91,7 @@ test "a release that stops halfway is not released again" {
 }
 
 test "the changelog and a change file that comes back wait for the disk" {
-    let files: Vec<(str, u64)> = [("CHANGELOG.md", 5), (".toetag/new.md", 5), ("README.md", 5)]
-    for (name, want) in files {
+    for name in ["CHANGELOG.md", ".toetag/new.md", "README.md"] {
         let steps: u64 = 0
         for n in 0..10 {
             provide { std.sys.MemFs } {
@@ -105,7 +102,7 @@ test "the changelog and a change file that comes back wait for the disk" {
             }
         }
         // Two of five steps wait for the disk: one for the file, one for its folder.
-        assert steps == want
+        assert steps == 5
         provide { std.sys.MemFs } {
             write_demo(demo_files([]))?
             let folder = if name.starts_with(".toetag") { "/repo/.toetag" } else { "/repo" }
@@ -156,7 +153,10 @@ test "a workspace release that fails or stops releases nothing twice" {
                     write_demo(files)?
                     let before = snapshot()?
                     let result = provide { FailAt(n, stop), std.sys.Process.Test, std.sys.Env.Empty } { command(.Version(VersionArgs {})) }
-                    if result == "ok" { continue }
+                    if result == "ok" {
+                        assert snapshot()? == done
+                        continue
+                    }
                     // Nothing happened, or only the last wait for the disk failed.
                     if snapshot()? == before || snapshot()? == done { continue }
                     assert stop < std.u64.MAX
@@ -201,7 +201,7 @@ priv layer Locked: std.sys.Fs needs { std.sys.Fs } {
 
 test "a file that can't be restored does not stop the others" {
     provide { std.sys.MemFs } {
-        let files = demo_files([("a.md", PATCH), ("b.md", MINOR)])
+        let files = demo_files([("a.md", PATCH), ("a-CHANGELOG.md", MINOR), ("b.md", MINOR), ("CHANGELOG.md", MINOR)])
         write_demo(files)?
         let before = snapshot()?
         let result = provide { Locked, std.sys.Process.Test, std.sys.Env.Empty } { command(.Version(VersionArgs {})) }
@@ -212,13 +212,45 @@ test "a file that can't be restored does not stop the others" {
     }
 }
 
+/// Somebody edits the README while the changelog can't be written.
+priv layer Edited: std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if (to.to_str() ?? "").ends_with("CHANGELOG.md") {
+            std.sys.write_text("/repo/README.md", "mine")?
+            fail std.sys.io(.Denied, "CHANGELOG.md")
+        }
+        std.sys.Fs.rename_os(from, to)?
+    }
+    ..
+}
+
+test "an undo leaves the files alone that the release did not reach" {
+    provide { std.sys.MemFs } {
+        write_demo(demo_files([("a.md", PATCH)]))?
+        let result = provide { Edited, std.sys.Process.Test, std.sys.Env.Empty } { command(.Version(VersionArgs {})) }
+        assert result == "io: /repo/CHANGELOG.md: Permission denied" && std.sys.Fs.read_text("/repo/README.md")? == "mine"
+    }
+}
+
 test "an add that fails leaves no file" {
     provide { std.sys.MemFs } {
         write_demo(demo_files([]))?
         let result = provide { FailAt(0, std.u64.MAX), std.sys.Process.Test, std.sys.Env.Empty } { command(.Add(AddArgs { empty: true })) }
         assert result.ends_with("Permission denied")
         assert std.sys.Fs.list("/repo/.toetag")?.is_empty()
+        let result = provide { FailedClose, std.sys.Process.Test, std.sys.Env.Empty } { command(.Add(AddArgs { empty: true })) }
+        assert result == "io: close: Permission denied"
+        assert std.sys.Fs.list("/repo/.toetag")?.is_empty()
     }
+}
+
+/// A disk that reports a failed write only at the end.
+priv layer FailedClose: std.sys.Fs needs { std.sys.Fs } {
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        std.sys.Fs.close(move fd)?
+        fail std.sys.io(.Denied, "close")
+    }
+    ..
 }
 
 test "a release that the checks refuse changes nothing" {
@@ -241,12 +273,13 @@ test "a release that the checks refuse changes nothing" {
 test "a release deletes what a stopped one left" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([("a.md", PATCH)]))?
-        for name in [".CHANGELOG.md.blood-tmp-1-2", ".package.blood.blood-tmp-1", ".other.blood-tmp-1", ".README.md"] { std.sys.write_text("/repo/$name", "")? }
+        for name in [".CHANGELOG.md.blood-tmp-1-2", ".package.blood.blood-tmp-1", ".other.blood-tmp-1", ".README.md", ".README.md.blood-tmp-2", ".toetag/.a.md.blood-tmp-1-2"] { std.sys.write_text("/repo/$name", "")? }
         std.sys.Fs.make_dir_all("/repo/.README.md.blood-tmp-1")?
         assert command(.Status(StatusArgs {})) == "ok" && std.sys.Fs.exists("/repo/.CHANGELOG.md.blood-tmp-1-2")?
         assert command(.Version(VersionArgs {})) == "ok"
         let names = [entry.name.clone() for entry in std.sys.Fs.list("/repo")? if entry.name.starts_with(".") && entry.kind == .File]
         names.sort()
         assert names == [".README.md", ".other.blood-tmp-1"]
+        assert std.sys.Fs.exists("/repo/.README.md.blood-tmp-1")? && std.sys.Fs.list("/repo/.toetag")?.is_empty()
     }
 }

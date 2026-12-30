@@ -1,0 +1,11 @@
+namespace toetag
+
+priv fn answer_of(status: std.sys.Exit, stderr: str) -> str {
+    try { read_answer(std.sys.Output { status, stdout: "", stderr: stderr.clone() }, "x")? ?? "nothing" } catch { e => e.message }
+}
+
+test "only a message or a signal makes a git command fail" {
+    assert answer_of(.Code(1), "") == "nothing" && answer_of(.Code(128), "") == "nothing"
+    assert answer_of(.Code(1), "no\n") == "git x failed: no; correct that, then try again"
+    assert answer_of(.Signal(9), "") == "git x stopped with signal(9); try again"
+}
