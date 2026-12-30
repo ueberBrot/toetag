@@ -43,7 +43,7 @@ write_notes() {
 # Creates one signed commit on `branch` with all changes in `$next`, on top of the current commit.
 commit_changes() {
 	local branch=$1 title=$2
-	local mode status path tree commit old
+	local mode status path tree commit old answer
 	git -C "$next" add --all
 	tree=$(git -C "$next" write-tree)
 	old=$(github api "$repo/git/matching-refs/heads/$branch" --jq ".[] | select(.ref == \"refs/heads/$branch\") | .object.sha")
@@ -70,11 +70,12 @@ commit_changes() {
 	commit=$(github api "$repo/git/commits" -f "message=$title" -f "tree=$tree" -f "parents[]=$head" --jq .sha)
 	# In one step, because GitHub closes a pull request without a commit.
 	if [ -n "$old" ]; then
-		if github api -X PATCH "$repo/git/refs/heads/$branch" -f "sha=$commit" -F force=true --silent; then return; fi
+		if answer=$(github api -X PATCH "$repo/git/refs/heads/$branch" -f "sha=$commit" -F force=true --silent 2>&1); then return; fi
 		# If a workflow file changed on the way, GitHub can refuse this for the token of a workflow.
-		say "GitHub did not update the branch $branch, so a new one with a new pull request takes its place"
+		[[ $answer == *'(HTTP 403)'* ]] || die "GitHub did not update the branch $branch: $answer; run this workflow again"
+		github api -X DELETE "$repo/git/refs/heads/$branch" --silent || die "GitHub refuses to update the branch $branch; delete it, then run this workflow again"
+		say "GitHub refused to update the branch $branch, so a new one with a new pull request takes its place"
 		close_pull_request
-		github api -X DELETE "$repo/git/refs/heads/$branch" --silent
 	fi
 	github api "$repo/git/refs" -f "ref=refs/heads/$branch" -f "sha=$commit" --silent
 }

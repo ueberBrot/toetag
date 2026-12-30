@@ -219,6 +219,9 @@ work change c demo patch 'Fix c.'
 run push
 check 'and the next change opens a new one' "$code $(state '.pulls | map("\(.state) \(.title)") | join(",")')" '0 closed Release v0.1.0,open Release v0.0.2'
 work change e demo minor 'Add e.'
+echo 'PATCH /repos/me/demo/git/refs/heads/toetag/' >"$temp/state.fail"
+run push
+check 'after another error, the pull request stays' "$code $(state '.pulls | map(.state) | join(",")')" '1 closed,open'
 echo 'PATCH /repos/me/demo/git/refs' >"$temp/state.fail"
 run push
 check 'a branch that GitHub does not update gets a successor' "$code $(state '.pulls | map("\(.state) \(.title)") | join(",")')" '0 closed Release v0.1.0,closed Release v0.0.2,open Release v0.1.0'

@@ -64,6 +64,8 @@ test "add asks only for what is missing" {
     let cases: Vec<(AddArgs, str, str)> = [
         (AddArgs {}, "$DOWN\rNew.\r\r", "\"demo\": minor\n---\n\nNew.\n"),
         (AddArgs { bump: .Some(.Major) }, "New.\ry\r", "\"demo\": major\n---\n\nNew.\n"),
+        // Space does nothing if there is only one answer.
+        (AddArgs { message: .Some("\n") }, " $DOWN \rNew.\r \r", "\"demo\": minor\n---\n\nNew.\n"),
         (AddArgs { message: .Some("New.") }, "\r\r", "\"demo\": patch\n---\n\nNew.\n"),
         (AddArgs { bump: .Some(.Patch), message: .Some("New.") }, "", "\"demo\": patch\n---\n\nNew.\n"),
         (AddArgs { empty: true }, "", "---\n"),
@@ -92,6 +94,8 @@ test "a bump has the same color in each question and in the summary" {
 test "add shows the versions of the next release" {
     let one = demo_files([])
     let shared = Files { pre: .None, ..three_packages() }
+    let many = shared.clone()
+    many.packages.append_move([member("x", "0.0.1", ""), member("y", "0.0.1", "")])
     let own = Files { settings: .Some("{\"fixed\": []}"), ..shared.clone() }
     let first = "patch  0.0.1 -> 0.0.2, a fix\n  minor  0.0.1 -> 0.1.0, something new\n  major  0.0.1 -> 1.0.0, the first stable version\n"
     let cases: Vec<(Files, str, Vec<str>)> = [
@@ -105,6 +109,7 @@ test "add shows the versions of the next release" {
         // Own versions.
         (own.clone(), " \r\rx\r\r", ["  a  patch  0.0.1 -> 0.0.2\n  also raises b\n"]),
         (own, " $DOWN \r \r\rx\r\r", ["  a  major  0.0.1 -> 1.0.0\n  b  patch  0.0.1 -> 0.0.2\n\n"]),
+        (many, " \r\rx\r\r", ["  a  patch  0.0.1 -> 0.0.2\n  also raises 4 other packages\n"]),
         // With a wrong file, the versions are not known, but the change is still possible.
         (demo_files([("a.md", "nonsense")]), "\rx\r\r", ["patch  a fix\n  minor  something new\n  major  users must change their code\n", "\n  demo  patch\n\n"]),
     ]

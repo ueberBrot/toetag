@@ -155,7 +155,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             fail = open(STATE + ".fail").read().strip() if os.path.exists(STATE + ".fail") else None
             if fail and fail in line:
                 os.remove(STATE + ".fail")
-                code, reply = 403, {"message": "Forbidden"}
+                code, reply = (502 if fail.endswith("heads/toetag/") else 403), {"message": "Forbidden"}
             else:
                 code, reply = answer("GET" if self.command == "HEAD" else self.command, url.path, dict(urllib.parse.parse_qsl(url.query)), body, state)
         except Refused as error:

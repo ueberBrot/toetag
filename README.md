@@ -145,7 +145,7 @@ jobs:
       - uses: ueberBrot/toetag@<commit> # v<version>
 ```
 
-The first run creates a release for the current version. If this version already has a tag but no GitHub release, create the release first: `gh release create <tag> --verify-tag`.
+If `CHANGELOG.md` has a section for the current version, the first run creates its release. If this version already has a tag on an older commit but no GitHub release, create the release first: `gh release create <tag> --verify-tag`.
 
 In the settings of the repo, under Actions > General, select "Allow GitHub Actions to create and approve pull requests".
 

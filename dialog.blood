@@ -11,6 +11,7 @@ priv fn complete(repo: Repo, start: str, given: AddArgs, look: Look) -> AddArgs
 {
     let args = given.clone()
     if args.empty { return args }
+    if args.message is .Some(text) && clean(text).is_empty() { args.message = .None }
     let packages = read_packages(repo)?
     args.packages = given_picks(packages, repo, start, given)?
     check_picks(packages, args.packages)?
@@ -145,8 +146,8 @@ priv fn press(mut menu: Menu, key: Key) -> bool {
     match key {
         .Up => menu.at = if menu.at == 0 { shown.len().saturating_sub(1) } else { menu.at - 1 },
         .Down => menu.at = if menu.at + 1 >= shown.len() { 0 } else { menu.at + 1 },
-        .Text(text) if text == " " && menu.has_many => {
-            if menu.at < shown.len() { menu.items[shown[menu.at]].is_chosen = !menu.items[shown[menu.at]].is_chosen }
+        .Text(text) if text == " " && (menu.has_many || menu.filter.is_empty()) => {
+            if menu.has_many && menu.at < shown.len() { menu.items[shown[menu.at]].is_chosen = !menu.items[shown[menu.at]].is_chosen }
         },
         .Text(_) | .Back | .Clear => {
             edit(mut menu.filter, key)
