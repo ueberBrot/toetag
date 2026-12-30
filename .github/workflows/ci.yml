@@ -23,11 +23,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Only the compiler and the sources of packages. Blood 0.0.28 can reuse old compiled code by mistake.
+      # `objs` has the compiled standard library, and `toolchain` what Blood knows about the C compiler. Without them,
+      # `blood test` makes both again. The project store in `v1/ws` stays out, because Blood 0.0.28 can reuse old code
+      # from it by mistake.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/blood
+            ~/.cache/blood/objs
+            ~/.cache/blood/toolchain
             ~/.cache/blood/v1/pkgs
           key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/blood-checksums.txt', '.github/install-blood.sh', 'package.blood', 'package.lock') }}
       - name: Install Blood
