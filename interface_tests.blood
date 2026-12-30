@@ -253,7 +253,7 @@ test "the tools of the server say what they change" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
         write_demo(demo_files([]))?
         let answers = served([HELLO, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"])?
-        assert answers[0].contains("\"serverInfo\":{\"name\":\"toetag\",\"version\":\"0.0.0\"}")
+        assert answers[0].contains("\"serverInfo\":{\"name\":\"toetag\",\"version\":\"${cli.describe<Args>("toetag").version[7..]}\"}")
         let list = std.json.decode<ListReply>(answers[1])?.result.tools
         let hints = ["${tool.name} ${tool.annotations.read_only_hint} ${tool.annotations.destructive_hint ?? false}" for tool in list]
         assert hints == ["add false false", "status true false", "version false true", "tag false false", "notes true false", "pre_enter false false", "pre_exit false false"]

@@ -10,5 +10,5 @@ The first release.
 - `toetag tag` and `toetag notes` create the Git tag and print the text of the release.
 - `toetag pre enter` and `toetag pre exit` start and end pre-releases such as `1.0.0-rc.0`.
 - A workspace can have one version for all packages, or own versions with one tag for each package.
-- Each command has `--json` for scripts and agents, and `toetag version` and `toetag tag` have `--dry-run`.
+- The commands have `--json` for scripts and agents, and `toetag version` and `toetag tag` have `--dry-run`.
 - `toetag mcp` lets agents use the same commands through MCP.
