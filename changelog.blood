@@ -2,54 +2,78 @@
 namespace toetag
 
 /// A `## ` section of the changelog: `source[start..body]` is its heading, `source[body..end]` the rest.
+@derive(Eq, Show)
 priv struct Section { title: str, start: u64, body: u64, end: u64 }
 
-/// The sections of `source`. Headings in lists, quotes and code blocks do not start a section.
-priv fn sections(source: str) -> Vec<Section> {
-    let found: Vec<Section> = []
-    let open = false
-    let depth: u64 = 0
-    md.parse_events(source, .Gfm) { batch, mut _inlines =>
-        for i in 0..batch.events.len() {
-            let span = batch.sources[i]
-            match batch.events[i] {
-                .Quote { count } => { depth += count },
-                .EndQuote { count } => { depth -= count },
-                .Item { position: .First { .. }, .. } => { depth += 1 },
-                .EndList { count, .. } => { depth -= count },
-                .Heading { level, text } if depth == 0 && level <= 2 => {
-                    let start = std.num.max(line_start(source, span.start), text_start(source))
-                    if open { found[found.len() - 1].end = start }
-                    open = level == 2
-                    if open {
-                        found.push(Section {
-                            title: std.text.from_utf8_lossy(text.slice(batch.text)).trim(),
-                            start,
-                            body: span.end,
-                            end: source.len(),
-                        })
-                    }
-                },
-                _ => {},
-            }
+/// The search for a section.
+priv struct Search {
+    /// `.None` takes the first section.
+    version: Option<str>
+    found: Option<Section> = .None
+    /// Whether the end of `found` is known.
+    done: bool = false
+    /// How many lists and quotes are open.
+    depth: u64 = 0
+}
+
+/// The first section of `source`, or the first one with the heading `version`. Headings in lists,
+/// quotes and code blocks do not start a section.
+///
+/// Stops at the end of the section. A long changelog has almost all its text below it.
+priv fn find_section(source: str, version: Option<str>) -> Option<Section> {
+    let search = Search { version: version.clone() }
+    let stream = md.EventStream.new(.Gfm)
+    let bytes: [u8] = source
+    let from: u64 = 0
+    while from < bytes.len() {
+        let to = std.num.min(from + 4096, bytes.len())
+        stream.feed(bytes[from..to], |batch, mut _inlines| { look_at(batch, source, mut search) })
+        if search.done { return search.found.clone() }
+        from = to
+    }
+    stream.finish(|batch, mut _inlines| { look_at(batch, source, mut search) })
+    search.found.clone()
+}
+
+/// Goes on with the search in the next blocks of `source`.
+priv fn look_at(batch: md.Batch, source: str, mut search: Search) {
+    for i in 0..batch.events.len() {
+        if search.done { return }
+        let span = batch.sources[i]
+        match batch.events[i] {
+            .Quote { count } => { search.depth += count },
+            .EndQuote { count } => { search.depth -= count },
+            .Item { position: .First { .. }, .. } => { search.depth += 1 },
+            .EndList { count, .. } => { search.depth -= count },
+            .Heading { level, text } if search.depth == 0 && level <= 2 => {
+                let start = std.num.max(line_start(source, span.start), text_start(source))
+                if search.found is .Some(section) {
+                    search.found = .Some(Section { end: start, ..section.clone() })
+                    search.done = true
+                } else if level == 2 {
+                    let title = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
+                    let wanted = if search.version is .Some(version) { title == version } else { true }
+                    if wanted { search.found = .Some(Section { title, start, body: span.end, end: source.len() }) }
+                }
+            },
+            _ => {},
         }
     }
-    found
 }
 
 priv fn line_start(text: str, at: u64) -> u64 { text.rskip_bytes(at, { b => b != '\n' && b != '\r' }) }
 
 /// The text below the heading `## <version>`, or `.None` if there is no such section.
 priv fn section_text(source: str, version: str) -> Option<str> {
-    for section in sections(source) {
-        if section.title == version { return .Some(clean(source[section.body..section.end])) }
-    }
-    .None
+    // The usual answer for a new version, without a look at the Markdown.
+    if !source.contains(version) { return .None }
+    let section = find_section(source, .Some(version.clone())) ?? return .None
+    .Some(clean(source[section.body..section.end]))
 }
 
 /// Fails if the first section is not a version, or a newer one than `package.blood` has.
 priv fn check_newest(source: str, version: semver.Version) fails { Error } {
-    let .Some(first) = (try sections(source).get(0)).ok() else { return }
+    let first = find_section(source, .None) ?? return
     let newest = try { semver.Version.parse(first.title)? } catch {
         _ => fail Error { message: "CHANGELOG.md has the heading ${first.title}, which is not a version; toetag needs headings such as ## 0.0.1" },
     }
@@ -97,7 +121,7 @@ priv fn add_section(source: Option<str>, package: str, version: str, text: str) 
     if old.trim_view().is_empty() { return "# $package\n\n$section" }
     if old.contains("\r\n") { section = section.replace("\n", "\r\n") }
     let newline = if old.contains("\r\n") { "\r\n" } else { "\n" }
-    let out = if sections(old).get_view(0) is .Some(first) {
+    let out = if find_section(old, .None) is .Some(first) {
         "${old[..first.start]}$section$newline${old[first.start..]}"
     } else {
         "${old.trim_end_view()}$newline$newline$section"

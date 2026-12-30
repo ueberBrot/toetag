@@ -94,7 +94,7 @@ test "a version that is too big says so" {
     assert plan_error(files) == "package.blood has the version 0.0.18446744073709551615, which is too big to raise"
 }
 
-/// Fails one time, at the step number `n`. `write` can fail before and after it changes the file.
+/// Fails one time, at the step number `n`. The last step of the changelog is after its change.
 priv layer FailOnce(n: u64): std.sys.Fs needs { std.sys.Fs } {
     let at: std.sync.Atomic<u64> = std.sync.Atomic.new(n)
     fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
@@ -109,10 +109,13 @@ priv layer FailOnce(n: u64): std.sys.Fs needs { std.sys.Fs } {
         count_down(at)?
         std.sys.Fs.rename_os(from, to)?
     }
-    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
         count_down(at)?
-        std.sys.Fs.write(path, bytes)?
+        std.sys.Fs.sync(fd, how)?
+    }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
         count_down(at)?
+        std.sys.Fs.sync_dir_os(dir)?
     }
     fn remove(path: str) fails { std.sys.IoError } {
         count_down(at)?
@@ -138,8 +141,9 @@ test "a release that fails at any file changes nothing" {
             failures += 1
         }
     }
-    // Two changed files with two steps, a new file with three, and two deleted files.
-    assert failures == 9
+    // Five steps for the changelog, three each for the two other files, two deleted files, and one
+    // for their folder.
+    assert failures == 14
 }
 
 test "a release that stops halfway is not released again" {

@@ -11,26 +11,29 @@ priv fn git(dir: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process 
 
 /// The output of a `git` command that must work.
 priv fn git_text(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
-    git_find(dir, args)? ?? fail Error { message: "git ${args[0]} failed" }
+    must_work(git(dir, args)?, args[0])?
+}
+
+priv fn must_work(out: std.sys.Output, command: str) -> str fails { Error } {
+    read_answer(out, command)? ?? fail Error { message: "git $command failed" }
 }
 
 /// The output of a `git` command that ends with code 1, or without a message, if it finds nothing.
-priv fn git_find(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } fails { Error, std.sys.IoError } {
-    let out = git(dir, args)?
+priv fn read_answer(out: std.sys.Output, command: str) -> Option<str> fails { Error } {
     match out.status {
         .Code(0) => .Some(out.stdout.clone()),
         .Code(1) => .None,
         _ => {
             let lines = [line.trim() for line in out.stderr.lines() if !line.trim_view().is_empty()]
             if lines.is_empty() { return .None }
-            fail Error { message: "git ${args[0]} failed: ${std.text.join(lines, " ")}" }
+            fail Error { message: "git $command failed: ${std.text.join(lines, " ")}" }
         },
     }
 }
 
 /// The commit that `name` points to, or `.None` if there is no such name.
 priv fn commit_of(dir: str, name: str) -> Option<str> needs { std.sys.Process } fails { Error, std.sys.IoError } {
-    let .Some(out) = git_find(dir, ["rev-parse", "--verify", "--quiet", "$name^{commit}"])? else { return .None }
+    let .Some(out) = read_answer(git(dir, ["rev-parse", "--verify", "--quiet", "$name^{commit}"])?, "rev-parse")? else { return .None }
     .Some(out.trim())
 }
 
@@ -41,74 +44,113 @@ priv fn git_root(repo: Repo) -> str fails { Error } {
 
 /// Fails if the files differ from where the branch left `since`, but there is no new change file.
 /// Counts files that are not committed yet, too. A branch that changes the version is a release.
+///
+/// Starting Git takes almost all the time, so this asks for no more than it needs.
 priv fn check_since(repo: Repo, package: Package, since: str)
     needs { std.sys.Process }
     fails { Error, std.sys.IoError }
 {
     let root = git_root(repo)?
-    // Git would read `^x` as all commits that are not in `x`.
-    let found = if since.starts_with("^") { Option<str>.None } else { commit_of(root, since)? }
-    let .Some(tip) = found else {
-        fail Error { message: "git does not know \"$since\"; use a branch, tag or commit that this clone has, such as origin/main" }
-    }
-    let .Some(merge) = git_find(root, ["merge-base", tip, "HEAD"])? else {
-        fail Error { message: "git finds no common commit with $since; fetch the full history (in GitHub Actions, set fetch-depth: 0)" }
-    }
-    let base = merge.trim()
-    // Without renames, a renamed change file counts as new. With them, so would not a new file that
-    // has the text of a deleted one, and all files of `toetag add --empty` have the same text.
-    let changed = git_text(root, ["diff", "--name-status", "--no-renames", "-z", base.clone(), "--"])?
-    let untracked = git_text(root, ["ls-files", "--others", "--exclude-standard", "-z"])?
-    if !lacks_change(changed, untracked, std.path.relative(root, std.path.join(repo.dir, ".toetag"))) { return }
-    // Not in the folder of the package: Git would use a repo that a stranger committed there, and
-    // the settings of a repo can run commands.
+    let folder = std.path.relative(root, std.path.join(repo.dir, ".toetag"))
     let manifest = std.path.relative(root, std.path.join(repo.dir, "package.blood"))
-    let old = git(root, ["cat-file", "blob", "$base:$manifest"])?
-    if old.status == .Code(0) {
-        // The old version can be one that `toetag` does not support.
-        let .Some(before) = find_entry(old.stdout) else { return }
-        if before.version != package.version.to_str() { return }
+    let outside = false
+    // Each file is two fields: `:<old mode> <new mode> <old blob> <new blob> <status>`, and its path.
+    let fields = changed_files(root, since)?.split("\0")
+    for i in 0..fields.len() / 2 {
+        let path = fields[2 * i + 1]
+        if fields[2 * i].ends_with(" A") && is_new_change(path, folder) { return }
+        if !is_in(path, folder) { outside = true }
+        if path != manifest || fields[2 * i].ends_with(" A") { continue }
+        let old = git(root, ["cat-file", "blob", fields[2 * i].split(" ")[2].clone()])?
+        if old.status == .Code(0) {
+            // The old version can be one that `toetag` does not support.
+            let .Some(before) = find_entry(old.stdout) else { return }
+            if before.version != package.version.to_str() { return }
+        }
     }
+    for path in git_text(root, ["ls-files", "--others", "--exclude-standard", "-z"])?.split("\0") {
+        if is_new_change(path, folder) { return }
+        if !path.is_empty() && !is_in(path, folder) { outside = true }
+    }
+    if !outside { return }
     fail Error {
         message: "this branch has changes since $since, but no new file in .toetag/; run toetag add, or toetag add --empty if they need no release"
     }
 }
 
-/// Whether there are changes outside of `folder`, but no new change file in it.
-///
-/// `changed` is the output of `git diff --name-status -z`, and `untracked` that of `git ls-files -z`.
-priv fn lacks_change(changed: str, untracked: str, folder: str) -> bool {
-    let files: Vec<(bool, str)> = [(true, path.clone()) for path in untracked.split("\0") if !path.is_empty()]
-    let fields = changed.split("\0")
-    for i in 0..fields.len() / 2 { files.push((fields[2 * i] == "A", fields[2 * i + 1].clone())) }
-    let outside = false
-    for (is_new, path) in files {
-        if (try path.strip_prefix("$folder/")).ok() is .Some(name) {
-            if is_new && !name.contains("/") && is_change_file(name) { return false }
-        } else { outside = true }
+priv fn is_in(path: str, folder: str) -> bool { path.starts_with("$folder/") }
+
+/// Whether a new file with this path in the repo is a change file.
+priv fn is_new_change(path: str, folder: str) -> bool {
+    if !is_in(path, folder) { return false }
+    let name = path[folder.len() + 1..].clone()
+    !name.contains("/") && is_change_file(name)
+}
+
+/// The output of `git diff --raw -z` from where the branch left `since` to the files as they are.
+priv fn changed_files(root: str, since: str) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    // Without renames, a renamed change file counts as new. With them, so would not a new file that
+    // has the text of a deleted one, and all files of `toetag add --empty` have the same text.
+    let diff: Vec<str> = ["diff", "--raw", "--no-abbrev", "--no-renames", "-z"]
+    // Git would read `-x` as an option, and `^x` as all commits that are not in `x`.
+    let is_name = !since.starts_with("-") && !since.starts_with("^")
+    if is_name {
+        // One call for all. It fails if there is not exactly one common commit, or if Git is older
+        // than 2.30, and then the calls below find out more.
+        let args = diff.clone()
+        args.append_cloned(["--merge-base", "$since^{commit}", "--"])
+        let out = git(root, args)?
+        if out.status == .Code(0) { return out.stdout.clone() }
     }
-    outside
+    let found = if is_name { commit_of(root, since)? } else { Option<str>.None }
+    let .Some(tip) = found else {
+        fail Error { message: "git does not know \"$since\"; use a branch, tag or commit that this clone has, such as origin/main" }
+    }
+    let .Some(base) = read_answer(git(root, ["merge-base", tip, "HEAD"])?, "merge-base")? else {
+        fail Error { message: "git finds no common commit with $since; fetch the full history (in GitHub Actions, set fetch-depth: 0)" }
+    }
+    diff.append_cloned([base.trim(), "--"])
+    git_text(root, diff)?
 }
 
 /// Creates the tag of the current version, and returns what happened.
 priv fn create_tag(repo: Repo, plan: Plan) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
     let root = git_root(repo)?
     let tag = "v${plan.package.version}"
-    let .Some(head) = commit_of(root, "HEAD")? else {
+    // The commit and the changed files in one call.
+    let state = git(root, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=normal", "-z"])?
+    let lines = state.stdout.split("\0")
+    let known = if state.status != .Code(0) { commit_of(root, "HEAD")? }
+        else if lines[0] == "# branch.oid (initial)" { Option<str>.None }
+        else { Option<str>.Some(lines[0].strip_prefix("# branch.oid ") ?? "HEAD") }
+    let .Some(head) = known else {
         fail Error { message: "this Git repo has no commit yet; commit the files first" }
     }
     if plan.next is .Some(next) {
         fail Error { message: "some changes in .toetag/ are not released yet; run toetag version and commit, then tag v$next" }
+    }
+    let make: Vec<str> = ["tag", "--annotate", "--message", tag.clone(), tag.clone(), head.clone()]
+    let done = "created the tag $tag; to release it, run git push origin $tag"
+    // Git refuses a tag that exists, so without changes there is no need to look for it first.
+    let made: Option<std.sys.Output> = .None
+    if state.status == .Code(0) && lines.all({ line => line.is_empty() || line.starts_with("# ") }) {
+        let out = git(root, make)?
+        if out.status == .Code(0) { return done }
+        made = .Some(out)
     }
     let old = commit_of(root, "refs/tags/$tag")?
     if old == .Some(head.clone()) { return "$tag already exists on this commit" }
     if old is .Some(commit) {
         fail Error { message: "$tag already exists on another commit, ${commit[..7]}; for a new release, run toetag add and toetag version" }
     }
-    let status = git_text(root, ["status", "--porcelain", "--untracked-files=normal", "-z"])?
-    if !status.is_empty() {
-        fail Error { message: "there are changes that are not committed, such as ${status.split("\0")[0][3..]}; commit them first" }
+    if made is .Some(out) {
+        must_work(out, "tag")?
+    } else {
+        let status = git_text(root, ["status", "--porcelain", "--untracked-files=normal", "-z"])?
+        if !status.is_empty() {
+            fail Error { message: "there are changes that are not committed, such as ${status.split("\0")[0][3..]}; commit them first" }
+        }
+        git_text(root, make)?
     }
-    git_text(root, ["tag", "--annotate", "--message", tag.clone(), tag.clone(), head])?
-    "created the tag $tag; to release it, run git push origin $tag"
+    done
 }

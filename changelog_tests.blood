@@ -65,6 +65,8 @@ test "the notes of a version end at the next version" {
     assert section_text(source, "0.0") == .None
     assert section_text("## 0.0.1", "0.0.1") == .Some("")
     assert section_text("", "0.0.1") == .None
+    // A heading counts as it is written.
+    for title in ["0\\.0.1", "0.0.&#49;", "*0.0.1*", "0.0.1 a"] { assert section_text("## $title\n", "0.0.1") == .None }
 }
 
 /// The text that `list_item` got.
@@ -102,6 +104,52 @@ test "a text means the same in the changelog as on its own" {
         t.show("html", html)
         t.show("want", want)
         html == want
+    }
+}
+
+/// All sections of `source`, in one go.
+priv fn sections(source: str) -> Vec<Section> {
+    let found: Vec<Section> = []
+    let open = false
+    let depth: u64 = 0
+    md.parse_events(source, .Gfm) { batch, mut _inlines =>
+        for i in 0..batch.events.len() {
+            let span = batch.sources[i]
+            match batch.events[i] {
+                .Quote { count } => { depth += count },
+                .EndQuote { count } => { depth -= count },
+                .Item { position: .First { .. }, .. } => { depth += 1 },
+                .EndList { count, .. } => { depth -= count },
+                .Heading { level, text } if depth == 0 && level <= 2 => {
+                    let start = std.num.max(line_start(source, span.start), text_start(source))
+                    if open { found[found.len() - 1].end = start }
+                    open = level == 2
+                    if open {
+                        found.push(Section {
+                            title: std.text.from_utf8_lossy(text.slice(batch.text)).trim(),
+                            start,
+                            body: span.end,
+                            end: source.len(),
+                        })
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    found
+}
+
+test "a search finds the same sections as a slow one" {
+    verify.property(seed: 9, trials: 5000) { mut t =>
+        // Some texts are longer than one step of the search.
+        let parts = [draw_text(mut t) for _ in 0..3]
+        let gap = ["\n", "x".repeat(4090), "- é\n".repeat(1000), "> x\n".repeat(1023), "\r\n".repeat(2047)][t.pick(5)]
+        let source = "${parts[0]}\n## 0.0.1\n${parts[1]}$gap${parts[2]}\n## 9.9.9\n"
+        let all = sections(source)
+        let first = (try all.get(0)).ok()
+        let named = all.filter { section => section.title == "9.9.9" }
+        find_section(source, .None) == first && find_section(source, .Some("9.9.9")) == (try named.get(0)).ok()
     }
 }
 

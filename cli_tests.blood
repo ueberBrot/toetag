@@ -307,12 +307,12 @@ priv fn verify_hostile(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     std.sys.Process.run(command_in(s, "", ["chmod", "775", "README.md"]))?
     commit(s)?
     let is_root = std.sys.Process.run(command_in(s, "", ["id", "-u"]))?.stdout.trim() == "0"
-    for (mode, folder, file) in [("555", ".toetag", ".toetag/a.md"), ("333", ".", "README.md")] {
+    for (mode, folder, path) in [("555", ".toetag", "/.toetag/a.md"), ("333", ".", "")] {
         if is_root { break }
         std.sys.Process.run(command_in(s, "", ["chmod", mode.clone(), folder.clone()]))?
         let answer = toetag(s, ["version"])?
         std.sys.Process.run(command_in(s, "", ["chmod", "755", folder.clone()]))?
-        assert answer.ends_with("/$file: Permission denied")
+        assert answer.ends_with("${s.dir}$path: Permission denied")
         assert git_out(s, ["status", "--porcelain"])? == ""
     }
     assert toetag(s, ["version"])?.starts_with("0 ")
