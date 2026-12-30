@@ -89,7 +89,7 @@ priv struct AddArgs {
 
 @derive(cli.Command)
 priv struct StatusArgs {
-    /// Fail if this branch has changes since REF, but no new file in .toetag/ and no new version
+    /// Fail if this branch has changes outside .toetag/ since REF, but no new change file and no new version
     @cli.Command(value_name: "REF")
     since: Option<str> = .None
     /// Show the names of the change files too. With --json, they are always there
