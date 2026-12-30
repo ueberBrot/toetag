@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; exec sh .agents/hooks/check-changes.sh",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 1; exec sh .agents/hooks/check-changes.sh",
             "timeout": 300
           }
         ]

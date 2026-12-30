@@ -1,13 +1,14 @@
-/// The commands and their options. `toetag mcp` takes the same options as arguments of its tools,
-/// so the comments on them are also for models.
+/// The commands and their options. The structs with `std.JsonSchema` are also the arguments of the
+/// tools of `toetag mcp`, so the comments in them are also for models.
 namespace toetag
 
 /// Versions and changelogs for Blood packages
 // A program can't read `package.blood`, so `.github/set-version.sh` changes the version here.
 @derive(cli.Command)
-@cli.Command(name: "toetag", version: "toetag 0.0.0", after_help: "Each branch adds a change file. A release uses all of them:\n\n  toetag add --bump patch --message \"Fix the crash on empty input.\"\n  toetag version\n  git add --all && git commit --message \"Release 0.0.2\"\n  toetag tag\n  git push --follow-tags\n\nThe answer goes to standard output. Hints and errors go to standard error, or with --json as {\"error\":{\"message\":\"...\"}} to standard output.\n\nExit codes:\n  0  It worked\n  1  It did not work, or status --since found no change file. The message says what to do\n  2  The command or its options are wrong")
-pub struct Args {
+@cli.Command(name: "toetag", version: "toetag 0.0.0", after_help: "Each branch adds a change file. A release uses all of them:\n\n  toetag add --bump patch --message \"Fix the crash on empty input.\"\n  toetag version\n  git add --all && git commit --message \"Release 0.0.2\"\n  toetag tag\n  git push --follow-tags\n\nThe answer goes to standard output. Hints and errors go to standard error. With --json, there are no hints, and an error goes to standard output as {\"error\":{\"message\":\"...\"}}.\n\nExit codes:\n  0  It worked\n  1  It did not work, or status --since found no change file. The message says what to do\n  2  The command or its options are wrong")
+priv struct Args {
     /// Print one line of JSON, for scripts and agents
+    @cli.Command(prescan: true)
     json: bool
     /// When to use colors. NO_COLOR turns them off too
     @cli.Command(value_name: "WHEN")
@@ -15,8 +16,11 @@ pub struct Args {
     command: Command
 }
 
+/// The version of this program, such as `0.0.1`.
+priv fn program_version() -> str { cli.describe<Args>("toetag").version.replace("toetag ", "") }
+
 @derive(cli.Command)
-pub enum Command {
+priv enum Command {
     @cli.Command(help: "Describe a change in a new file in .toetag/. In a terminal, asks for what is missing\n\nFor example:\ntoetag add --bump patch --message \"Fix the crash on empty input.\"\ntoetag add --package core:minor --package cli:patch --message \"Add a cache.\"")
     Add(AddArgs)
     @cli.Command(help: "Show the waiting changes and the next version\n\nFor example:\ntoetag status\ntoetag status --since origin/main")
@@ -25,7 +29,7 @@ pub enum Command {
     Version(VersionArgs)
     @cli.Command(help: "Create the Git tag of the current version, without a push\n\nCommit first. With own versions in a workspace, each package gets its own tag. Tags that exist already stay. If no tag is missing, one of them must be on this commit.\n\nFor example:\ntoetag tag && git push --follow-tags")
     Tag(TagArgs)
-    @cli.Command(help: "Print the changelog of a version\n\nIn a workspace, prints all packages with this version. Use a name or a tag such as cli-v0.3.0 for only one.\n\nFor example:\ntoetag notes\ntoetag notes v0.0.2")
+    @cli.Command(help: "Print the changelog of a version\n\nIn a workspace, prints all packages with changes in this version, but no ignored ones. Use a name or a tag such as cli-v0.3.0 for only one.\n\nFor example:\ntoetag notes\ntoetag notes v0.0.2")
     Notes(NotesArgs)
     @cli.Command(help: "Start or end pre-releases, such as 1.0.0-rc.0\n\nFor example:\ntoetag pre enter rc")
     Pre { command: PreCommand }
@@ -38,17 +42,17 @@ pub enum Command {
 }
 
 @derive(cli.Command)
-pub enum PreCommand {
-    @cli.Command(help: "Make pre-releases from now on\n\nThe name can change later, but only to one that comes later in the alphabet, such as from beta to rc.\n\nFor example:\ntoetag pre enter rc")
+priv enum PreCommand {
+    @cli.Command(help: "Make pre-releases from now on\n\nAfter the first pre-release, the name can change only to one that comes later in the alphabet, such as from beta to rc.\n\nFor example:\ntoetag pre enter rc")
     Enter(EnterArgs)
     @cli.Command(help: "Make the next release a stable one\n\nFor example:\ntoetag pre exit")
     Exit
 }
 
 /// A package, and how far the change raises its version.
-@derive(Eq, Show, std.Json, std.JsonSchema)
+@derive(Eq, std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
-pub struct Pick {
+priv struct Pick {
     name: str
     /// Without it, the package gets the bump of the whole change.
     bump: Option<Bump> = .None
@@ -68,7 +72,7 @@ impl cli.Value for Pick {
 
 @derive(cli.Command, std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
-pub struct AddArgs {
+priv struct AddArgs {
     /// The packages that change, in a workspace. Each can have its own bump
     @cli.Command(help: "A package that changes, in a workspace. Can be used more than once, each time with its own bump", short: "p", long: "package", value_name: "NAME[:BUMP]", conflicts: "empty")
     packages: Vec<Pick> = []
@@ -84,8 +88,8 @@ pub struct AddArgs {
 }
 
 @derive(cli.Command)
-pub struct StatusArgs {
-    /// Fail if this branch has changes since REF, but no new file in .toetag/ and no new version
+priv struct StatusArgs {
+    /// Fail if this branch has changes outside .toetag/ since REF, but no new change file and no new version
     @cli.Command(value_name: "REF")
     since: Option<str> = .None
     /// Show the names of the change files too. With --json, they are always there
@@ -94,21 +98,21 @@ pub struct StatusArgs {
 
 @derive(Copy, cli.Command, std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
-pub struct VersionArgs {
+priv struct VersionArgs {
     /// Change nothing, and show what a release would do
     dry_run: bool = false
 }
 
 @derive(Copy, cli.Command, std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
-pub struct InitArgs {
+priv struct InitArgs {
     /// Create nothing, and show the workflow
     dry_run: bool = false
 }
 
 @derive(Copy, cli.Command, std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
-pub struct TagArgs {
+priv struct TagArgs {
     /// Create nothing, and show which tags are missing
     dry_run: bool = false
     /// Only print the tags of the current versions, even if changes wait
@@ -118,7 +122,7 @@ pub struct TagArgs {
 
 @derive(cli.Command, std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
-pub struct NotesArgs {
+priv struct NotesArgs {
     /// A version, a tag or a package. Without it, the current version
     @cli.Command(positional: true, value_name: "VERSION")
     of: Option<str> = .None
@@ -126,7 +130,7 @@ pub struct NotesArgs {
 
 @derive(cli.Command, std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
-pub struct EnterArgs {
+priv struct EnterArgs {
     /// The name in the versions, such as alpha, beta, rc or next
     @cli.Command(positional: true)
     name: str

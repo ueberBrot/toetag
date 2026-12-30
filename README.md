@@ -2,9 +2,6 @@
 
 `toetag` sets the versions and writes the changelogs of packages for [Blood](https://github.com/anomalyco/blood). It works like [changesets](https://github.com/changesets/changesets).
 
-> [!WARNING]
-> **Do not use `toetag` in production.** It is written in [Blood](https://github.com/anomalyco/blood), a new language that is not stable yet. Commands, settings and file formats can change without notice.
-
 Each branch adds a small file that says what changed. A release takes all of these files, picks the next version and writes `CHANGELOG.md`.
 
 ## Install
@@ -13,7 +10,7 @@ Each branch adds a small file that says what changed. A release takes all of the
 curl -fsSL https://github.com/ueberBrot/toetag/releases/latest/download/install.sh | sh
 ```
 
-This puts the program into `~/.local/bin`. It runs on macOS 15 or later with Apple silicon, and on Linux (arm64 and x86_64) with glibc 2.34 or later. You also need Git.
+This puts the program into `~/.local/bin`. It runs on macOS 15 or later with Apple silicon, and on Linux (arm64 and x86_64) with glibc 2.34 or later. On Linux, the processor needs AVX2 (x86_64) or ARMv8.2 (arm64, such as a Raspberry Pi 5). You also need Git.
 
 To get the latest release later, run `toetag upgrade`. To uninstall it, run `rm ~/.local/bin/toetag`.
 
@@ -75,7 +72,7 @@ The first part has the name of the package and `patch`, `minor` or `major`. The 
 | Command | What it does |
 | --- | --- |
 | `toetag add` | Describes a change |
-| `toetag status` | Shows the changes and the next version. With `--since main`, fails if your branch has no change file |
+| `toetag status` | Shows the changes and the next version. With `--since main`, fails if your branch has changes outside `.toetag/`, but no new change file and no new version |
 | `toetag version` | Makes the release in the files. `--dry-run` only shows it |
 | `toetag tag` | Creates the Git tag. `--dry-run` only shows it |
 | `toetag notes [VERSION]` | Prints the changelog of a version |
@@ -97,7 +94,7 @@ codex mcp add toetag -- toetag mcp
 
 ## GitHub action
 
-The action checks that each pull request has a change file. On the default branch, it keeps a pull request open with the next release. When you merge that one, it creates the tag and the GitHub release.
+The action checks that each pull request has a change file, except those of Dependabot. On the default branch, it keeps a pull request open with the next release. When you merge that one, it creates the tag and the GitHub release.
 
 To set it up, run this in the repo:
 
@@ -110,7 +107,7 @@ It writes `.github/workflows/release.yml`. Then do two steps:
 1. Let GitHub Actions create pull requests: open `https://github.com/<owner>/<repo>/settings/actions`, select "Allow GitHub Actions to create and approve pull requests" and save. `toetag init` prints this link, and a command that does the same.
 2. Commit the file and push it. For a pull request, run `toetag add --empty` first and commit that file too.
 
-If `CHANGELOG.md` has a section for the current version, but there is no tag and no GitHub release for it, the first run creates both.
+If `CHANGELOG.md` has a section for the current version, but there is no tag and no GitHub release for it, the first run creates both, unless a change waits for the next release.
 
 GitHub does not start other workflows by itself for what this action does:
 
@@ -168,13 +165,13 @@ jobs:
 toetag pre enter rc
 ```
 
-From now on, each `toetag version` makes the next pre-release: `0.1.0-rc.0`, `0.1.0-rc.1` and so on. The change files stay until the stable release. For that one, run `toetag pre exit`, and then `toetag version`. Its changelog has all changes since the last stable release.
+From now on, `toetag version` makes pre-releases: `0.1.0-rc.0`, `0.1.0-rc.1` and so on. Each one needs a new change. The change files stay until the stable release, except the empty ones. For that one, run `toetag pre exit`, and then `toetag version`. Its changelog has all changes since the last stable release.
 
 ## Workspaces
 
 In a repo with a `workspace.blood`, `toetag` finds the packages itself. Each one gets its own `CHANGELOG.md`. A package without a `version` gets no release.
 
-`toetag add` asks which packages changed. In a script, name them:
+`toetag add` asks which packages changed. In the folder of a package, it takes that one. In a script, name them:
 
 ```sh
 toetag add --package core:minor --package cli:patch --message "Add a cache."
@@ -213,7 +210,7 @@ With `fixed` or `linked`, all other packages have their own versions, and the ta
 - Each version in `CHANGELOG.md` needs a heading such as `## 0.0.1`.
 - Versions with build metadata, such as `1.0.0+build.5`, are an error.
 - With own versions, a project can install two packages that share a third one only from the same commit. Use one tag for both, such as `github:<owner>/<repo>@cli-v0.3.0`.
-- Windows and Macs with an Intel processor are not supported. On Linux, the processor needs AVX2 (x86_64) or ARMv8.2 (arm64, such as a Raspberry Pi 5).
+- Before version 1.0, commands, settings and file formats can change. The changelog says what changed.
 
 ## License
 

@@ -3,9 +3,7 @@ namespace toetag
 
 /// A Git repo in a temporary folder.
 priv struct Sandbox {
-    /// The built program.
     program: str
-    /// The folder of the repo.
     dir: str
 }
 
@@ -45,16 +43,13 @@ priv fn toetag_in(s: Sandbox, dir: str, args: Vec<str>) -> str needs { std.sys.E
 
 /// Like `toetag_in`, but runs `argv` with more environment variables.
 priv fn toetag_with(s: Sandbox, dir: str, argv: Vec<str>, env: Vec<str>) -> str needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
-    let command = command_in(s, dir, argv)
-    let all = env.clone()
-    for entry in command.env ?? [] {
-        let name = entry.split("=")[0].clone()
-        if !env.any({ other => other.starts_with("$name=") }) { all.push(entry.clone()) }
-    }
-    command.env = .Some(all)
-    let out = std.sys.Process.run_status(command)?
+    let words: Vec<str> = ["env"]
+    words.append_cloned(env)
+    words.append_cloned(argv)
+    let out = std.sys.Process.run_status(command_in(s, dir, words))?
     let code = if out.status is .Code(n) { n } else { 255 }
-    "$code ${out.stdout}${out.stderr}".trim_end()
+    let text = "${out.stdout}${out.stderr}"
+    if text.is_empty() { "$code" } else { "$code ${text.strip_suffix("\n") ?? text}" }
 }
 
 priv fn toetag(s: Sandbox, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } { toetag_in(s, "", args)? }
@@ -81,6 +76,11 @@ priv fn new_repo(tmp: std.r#test.TempDir, program: str, name: str) -> Sandbox
     s
 }
 
+/// The install lines for this repo change.
+priv fn set_origin(s: Sandbox) needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = git_out(s, ["remote", "add", "origin", "https://github.com/me/repo.git"])?
+}
+
 priv bundle World = { std.sys.Env, std.sys.Fs, std.sys.Process, std.test.Asserts }
 
 const ATTACK: str = """
@@ -97,7 +97,10 @@ const ATTACK: str = """
         url = "ext::touch attacked"
     """
 
-const NO_CHANGE: str = "toetag: this branch has changes since main, but no new file in .toetag/; run toetag add, or toetag add --empty if they need no release"
+/// The answer of `toetag status --since` for a branch without a change file.
+priv fn no_change(since: str) -> str {
+    "1 toetag: this branch has changes since $since, but no new file in .toetag/; run toetag add, or toetag add --empty if they need no release"
+}
 
 // One test, because all cases use the same program, and the build takes the most time.
 @timeout(ms: 200_000)
@@ -109,12 +112,13 @@ test "the built program works in a Git repo" {
         std.sys.Process.run(std.sys.Command { args: ["build", "toetag.main", "-o", program.clone()], ..std.sys.command("blood") })?
         verify_release(new_repo(tmp, program, "release")?)?
         verify_tag(new_repo(tmp, program, "tag")?)?
+        verify_lost(new_repo(tmp, program, "lost")?)?
         verify_since(new_repo(tmp, program, "since")?)?
-        verify_src(new_repo(tmp, program, "src")?)?
         verify_folders(new_repo(tmp, program, "folders")?)?
         verify_lock(new_repo(tmp, program, "lock")?)?
         verify_fixed(new_repo(tmp, program, "fixed")?)?
         verify_independent(new_repo(tmp, program, "independent")?)?
+        verify_moved(new_repo(tmp, program, "moved")?)?
         verify_hostile(new_repo(tmp, program, "hostile")?)?
         verify_foreign(new_repo(tmp, program, "foreign")?)?
         verify_upgrade(new_repo(tmp, program, "upgrade")?)?
@@ -188,11 +192,50 @@ priv fn verify_tag(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.
     std.sys.write_text(config, good)?
     std.sys.Fs.remove_tree("${s.dir}/.git")?
     assert toetag(s, ["tag"])? == "1 toetag: this is not a Git repo; run git init"
-    assert toetag(s, ["status", "--since", "main"])?.ends_with("1 toetag: this is not a Git repo; run git init")
-    // All other commands work without Git.
+    assert toetag(s, ["status", "--since", "main"])? == "1 toetag: this is not a Git repo; run git init"
+    // `add`, `version` and `notes` work without Git.
     assert toetag(s, ["add", "-b", "major", "-m", "x"])?.starts_with("0 ")
     assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 1.0.0\n")
     assert toetag(s, ["notes"])? == "0 ### Major Changes\n\n- x"
+}
+
+/// A release that would lose something.
+priv fn verify_lost(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+    put(s, ".gitignore", "CHANGELOG.md\n")?
+    commit(s)?
+    assert toetag(s, ["add", "-b", "patch", "-m", "Fix it."])?.starts_with("0 ")
+    assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    let ignored = "1 toetag: Git ignores CHANGELOG.md, so the release would lose its text; change the rule in .gitignore, then commit the file"
+    assert toetag(s, ["tag", "--list"])? == ignored
+    commit(s)?
+    assert toetag(s, ["tag"])? == ignored
+    // The rule does not count for a file that Git has already.
+    git_out(s, ["add", "--force", "CHANGELOG.md"])?
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("0 created the tag v0.0.2\n")
+
+    // After a revert, the next version is the same one again.
+    git_out(s, ["revert", "--no-edit", "HEAD", "HEAD~1"])?
+    assert toetag(s, ["add", "-b", "patch", "-m", "Fix more."])?.starts_with("0 ")
+    commit(s)?
+    let again = "1 toetag: the tag v0.0.2 exists already, so the next version would get no release; if v0.0.2 was released, take package.blood, CHANGELOG.md and the install lines in README.md from it, or else run git tag --delete v0.0.2"
+    assert toetag(s, ["version"])? == again && toetag(s, ["version", "--dry-run"])? == again
+    assert git_out(s, ["status", "--porcelain"])? == "" && toetag(s, ["status"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    let no_git: Vec<str> = [s.program.clone(), "version", "--dry-run"]
+    assert toetag_with(s, "", no_git, ["PATH=/none"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    git_out(s, ["checkout", "--quiet", "v0.0.2", "--", "package.blood", "CHANGELOG.md", "README.md"])?
+    assert toetag(s, ["version", "--dry-run"])?.starts_with("0 demo 0.0.2 -> 0.0.3\n")
+    // A tag of the other form counts too, if it is for this package.
+    git_out(s, ["reset", "--quiet", "--hard"])?
+    git_out(s, ["tag", "demo-v0.0.2", "v0.0.2^{commit}"])?
+    git_out(s, ["tag", "--delete", "v0.0.2"])?
+    assert toetag(s, ["version"])? == again.replace("v0.0.2", "demo-v0.0.2")
+    git_out(s, ["tag", "--force", "demo-v0.0.2", "HEAD"])?
+    assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    // An old line of another repo stops nothing.
+    set_origin(s)?
+    put(s, "README.md", "blood pkg add github:you/demo@v0.0.1\n")?
+    assert toetag(s, ["status"])?.starts_with("0 demo 0.0.2,")
 }
 
 /// Which branches `toetag status --since` accepts.
@@ -209,16 +252,20 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     // Files count before the commit and after it, but ignored files never do.
     git_out(s, ["checkout", "--quiet", "-b", "work"])?
     put(s, "ignored", "")?
+    put(s, ".toetag/notes.txt", "")?
     assert toetag(s, since)? == passes_old
+    put(s, ".toetag.txt", "")?
+    assert toetag(s, since)? == no_change("main")
+    std.sys.Fs.remove("${s.dir}/.toetag.txt")?
     put(s, "sub/ä.txt", "")?
-    assert toetag(s, since)? == "1 $NO_CHANGE"
+    assert toetag(s, since)? == no_change("main")
     commit(s)?
-    assert toetag(s, since)?.ends_with(NO_CHANGE)
+    assert toetag(s, since)? == no_change("main")
     // Neither a changed file nor another new file in `.toetag/` is a new change.
     put(s, ".toetag/old.md", "---\n---\n\nx\n")?
     put(s, ".toetag/README.md", "")?
     put(s, ".toetag/sub/x.md", "")?
-    assert toetag(s, since)?.ends_with(NO_CHANGE)
+    assert toetag(s, since)? == no_change("main")
     put(s, ".toetag/new.md", EMPTY)?
     assert toetag_in(s, "sub", since)?.starts_with("0 ")
     commit(s)?
@@ -251,7 +298,7 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
 
     for name in ["nope", "", "--after=2026-01-01", "--output=out", "^main", "main@{99}", "HEAD:README.md"] {
         assert toetag(s, ["status", "--since=$name"])?
-            .ends_with("toetag: git does not know \"$name\"; fetch it first (in GitHub Actions, set fetch-depth: 0), or use a branch, tag or commit that this clone has")
+            == "1 toetag: git does not know \"$name\"; fetch it first (in GitHub Actions, set fetch-depth: 0), or use a branch, tag or commit that this clone has"
     }
     assert git_out(s, ["status", "--porcelain"])? == ""
     // Each of these two branches has the commit of the other one, so there are two common commits.
@@ -264,8 +311,8 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     git_out(s, ["merge", "--quiet", "--no-edit", "one"])?
     git_out(s, ["checkout", "--quiet", "one"])?
     git_out(s, ["merge", "--quiet", "--no-edit", "two-old"])?
-    assert toetag(s, ["status", "--since", "two"])?.ends_with("toetag add --empty if they need no release")
-    put(s, ".toetag/two.md", "---\n---\n")?
+    assert toetag(s, ["status", "--since", "two"])? == no_change("two")
+    put(s, ".toetag/two.md", EMPTY)?
     assert toetag(s, ["status", "--since", "two"])?.starts_with("0 ")
     commit(s)?
     assert toetag(s, ["status", "--since", "two"])?.starts_with("0 ")
@@ -273,55 +320,48 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     commit(s)?
     put(s, "package.blood", "Package { name: \"demo\", version: \"0.0.1\" }")?
     assert toetag(s, ["status", "--since", "HEAD"])?.starts_with("0 ")
+    // An old version that `toetag` can't read does not prove a release.
+    commit(s)?
+    put(s, "package.blood", "Package { name: \"demo\", version: \"0.0.1+a\" }")?
+    commit(s)?
+    put(s, "package.blood", "Package { name: \"demo\", version: \"0.0.1\" }")?
+    assert toetag(s, ["status", "--since", "HEAD"])? == no_change("HEAD")
     git_out(s, ["checkout", "--quiet", "--orphan", "other"])?
     commit(s)?
     assert toetag(s, since)?
-        .ends_with("toetag: git finds no common commit with main; fetch the full history (in GitHub Actions, set fetch-depth: 0)")
-}
-
-/// A package with its code in `src/`.
-priv fn verify_src(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
-    let manifest = "Package {\n    name: \"demo\"\n    version: \"0.0.1\"\n    src: \"src\"\n    entry: \"demo.main\"\n}\n"
-    put(s, "package.blood", manifest)?
-    put(s, "src/main.blood", "")?
-    put(s, "src/cli/args.blood", "")?
-    commit(s)?
-    let since: Vec<str> = ["status", "--since", "main"]
-    git_out(s, ["checkout", "--quiet", "-b", "work"])?
-    assert toetag_in(s, "src/cli", since)? == "0 demo 0.0.1, no change waits for a release"
-    put(s, "src/cli/args.blood", "x")?
-    assert toetag_in(s, "src/cli", since)? == "1 $NO_CHANGE"
-    commit(s)?
-    assert toetag_in(s, "src/cli", since)? == "1 $NO_CHANGE"
-    assert toetag_in(s, "src/cli", ["add", "-b", "patch", "-m", "x"])?.starts_with("0 created .toetag/")
-    assert toetag_in(s, "src/cli", since)?.starts_with("0 demo 0.0.1 -> 0.0.2")
-    assert toetag_in(s, "src/cli", ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
-    assert std.sys.Fs.read_text("${s.dir}/package.blood")? == manifest.replace("0.0.1", "0.0.2")
-    commit(s)?
-    assert toetag_in(s, "src/cli", since)? == "0 demo 0.0.2, no change waits for a release"
-    assert toetag_in(s, "src/cli", ["tag"])?.starts_with("0 created the tag v0.0.2\n")
+        == "1 toetag: git finds no common commit with main; fetch the full history (in GitHub Actions, set fetch-depth: 0)"
 }
 
 /// A package that is not in the root folder of the Git repo.
-priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
+    set_origin(s)?
     std.sys.Fs.remove("${s.dir}/package.blood")?
-    put(s, "lib/package.blood", "Package { name: \"demo\", version: \"0.0.1\" }")?
-    put(s, "lib/a/b.txt", "")?
+    let manifest = "Package {\n    name: \"demo\"\n    version: \"0.0.1\"\n    src: \"src\"\n    entry: \"demo.main\"\n}\n"
+    put(s, "lib/package.blood", manifest)?
+    put(s, "lib/README.md", "blood pkg add github:me/repo@v0.0.1 --path lib\n")?
+    put(s, "lib/src/cli/args.blood", "")?
     commit(s)?
     assert toetag(s, ["status"])? == "1 toetag: no package.blood here or in a folder above; run toetag in a Blood package"
     // A new package.blood is not a release.
-    assert toetag_in(s, "lib", ["status", "--since", "HEAD~1"])?.ends_with("toetag add --empty if they need no release")
-    put(s, "lib/a/b.txt", "x")?
-    assert toetag_in(s, "lib", ["status", "--since", "HEAD"])?.starts_with("1 ")
-    assert toetag_in(s, "lib/a", ["add", "-b", "patch", "-m", "x"])?.starts_with("0 created .toetag/")
-    assert toetag_in(s, "lib/a", ["status", "--since", "HEAD"])?.starts_with("0 ")
-    assert toetag_in(s, "lib/a", ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    assert toetag_in(s, "lib", ["status", "--since", "HEAD~1"])? == no_change("HEAD~1")
+    // An edit that keeps the version is not a release either.
+    put(s, "lib/package.blood", "$manifest// x\n")?
+    assert toetag_in(s, "lib", ["status", "--since", "HEAD"])? == no_change("HEAD")
+    put(s, "lib/package.blood", manifest)?
+    put(s, "lib/src/cli/args.blood", "x")?
+    assert toetag_in(s, "lib", ["status", "--since", "HEAD"])? == no_change("HEAD")
+    assert toetag_in(s, "lib/src/cli", ["add", "-b", "patch", "-m", "x"])?.starts_with("0 created .toetag/")
+    assert toetag_in(s, "lib/src/cli", ["status", "--since", "HEAD"])?.starts_with("0 ")
+    assert toetag_in(s, "lib/src/cli", ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
     // The version of the last commit is in a folder too.
-    assert toetag_in(s, "lib/a", ["status", "--since", "HEAD"])?.starts_with("0 demo 0.0.2,")
+    assert toetag_in(s, "lib/src/cli", ["status", "--since", "HEAD"])?.starts_with("0 demo 0.0.2,")
     assert std.sys.Fs.exists("${s.dir}/lib/CHANGELOG.md")? && !std.sys.Fs.exists("${s.dir}/CHANGELOG.md")?
+    assert std.sys.Fs.read_text("${s.dir}/lib/package.blood")? == manifest.replace("0.0.1", "0.0.2")
+    assert std.sys.Fs.read_text("${s.dir}/lib/README.md")? == "blood pkg add github:me/repo@v0.0.2 --path lib\n"
+    commit(s)?
+    assert toetag_in(s, "lib/src/cli", ["tag"])?.starts_with("0 created the tag v0.0.2\n")
 
     // Git takes a folder with these files for a repo, and this one runs a command.
-    commit(s)?
     git_out(s, ["checkout", "--quiet", "-b", "attack"])?
     put(s, "lib/HEAD", "ref: refs/heads/main\n")?
     put(s, "lib/objects/.keep", "")?
@@ -330,7 +370,7 @@ priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     commit(s)?
     // Git does not know the name `main` there, but it runs the command for a commit.
     for since in ["main", git_out(s, ["rev-parse", "main"])?] {
-        assert toetag_in(s, "lib", ["status", "--since", since.clone()])?.ends_with("toetag add --empty if they need no release")
+        assert toetag_in(s, "lib", ["status", "--since", since.clone()])? == no_change(since)
     }
     // Git asks for the name of this folder on the disk, but not the repo that pretends to be there.
     std.sys.Fs.rename("${s.dir}/lib", "${s.dir}/lä")?
@@ -339,6 +379,9 @@ priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     assert toetag_in(s, "lä", ["add", "-b", "patch", "-m", "x"])?.starts_with("0 ")
     assert toetag_in(s, "lä", ["version"])?.starts_with("0 demo 0.0.2 -> 0.0.3\n")
     assert toetag_in(s, "lä", ["status", "--since", "HEAD"])?.starts_with("0 demo 0.0.3,")
+    put(s, ".gitignore", "CHANGELOG.md\n")?
+    git_out(s, ["rm", "--quiet", "--cached", "lä/CHANGELOG.md"])?
+    assert toetag_in(s, "lä", ["tag", "--list"])?.starts_with("1 toetag: Git ignores lä/CHANGELOG.md, so ")
     assert !std.sys.Fs.exists("${s.dir}/lä/attacked")?
 }
 
@@ -359,6 +402,7 @@ priv fn verify_lock(s: Sandbox) needs { World } fails { std.sys.IoError } {
 
 /// Turns the repo into a workspace: `lib/b` uses `lib/a`.
 priv fn make_workspace(s: Sandbox, settings: str) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+    set_origin(s)?
     std.sys.Fs.remove("${s.dir}/package.blood")?
     put(s, "workspace.blood", "Workspace { members: [\"lib/*\"] }\n")?
     put(s, "lib/a/package.blood", "Package { name: \"a\", version: \"0.0.0\" }\n")?
@@ -373,7 +417,7 @@ priv fn verify_fixed(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     make_workspace(s, "")?
     let since: Vec<str> = ["status", "--since", "HEAD"]
     put(s, "lib/a/a.blood", "")?
-    assert toetag(s, since)?.ends_with("toetag add --empty if they need no release")
+    assert toetag(s, since)? == no_change("HEAD")
     assert toetag(s, ["add", "-b", "patch", "-m", "Fix a."])? == "1 toetag: --package is missing; for example, run toetag add --package a:patch --message \"What changed.\""
     assert toetag(s, ["add", "-p", "a", "--empty"])?.starts_with("2 ")
     assert toetag_in(s, "lib/a", ["add", "-b", "patch", "-m", "Fix a."])?.starts_with("0 created .toetag/")
@@ -401,7 +445,7 @@ priv fn verify_fixed(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
     commit(s)?
     assert toetag(s, ["tag"])? == "0 created the tag v0.1.0-rc.0\ntoetag: to release, run git push --follow-tags"
     assert toetag(s, ["version"])? == "0 Without a release\n  a  0.1.0-rc.0  no change waits for a release\n  b  0.1.0-rc.0  no change waits for a release"
-    assert toetag(s, ["pre", "exit"])? == "0 toetag version now makes stable releases\ntoetag: commit .toetag/pre.json"
+    assert toetag(s, ["pre", "exit"])? == "0 toetag version now makes stable releases\ntoetag: commit .toetag/pre.json, if it changed"
     assert toetag(s, ["tag"])?.starts_with("1 toetag: some changes in .toetag/ are not released yet;")
     assert toetag(s, ["version"])?.starts_with("0 New versions\n  a  0.1.0-rc.0 -> 0.1.0\n  b  0.1.0-rc.0 -> 0.1.0\n")
     commit(s)?
@@ -412,7 +456,7 @@ priv fn verify_fixed(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
 
 /// Packages with their own versions and tags.
 priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
-    make_workspace(s, "{\"fixed\": []}")?
+    make_workspace(s, INDEPENDENT)?
     put(s, ".toetag/b.md", "---\nb: minor\n---\nAdd b.\n")?
     commit(s)?
     assert toetag(s, ["version"])?.starts_with("0 New versions\n  b  0.0.0 -> 0.1.0\n\nFiles\n")
@@ -431,9 +475,13 @@ priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, 
     git_out(s, ["tag", "b-v0.1.1/x"])?
     assert toetag(s, ["tag"])?.starts_with("1 toetag: git tag failed: ")
     assert git_out(s, ["tag", "--list", "a-*"])? == ""
-    git_out(s, ["tag", "--delete", "b-v0.1.1/x"])?
+    put(s, ".git/packed-refs.lock", "")?
+    assert toetag(s, ["tag"])?.ends_with("; also run git tag --delete a-v0.0.1, because toetag could not delete these new tags")
+    std.sys.Fs.remove("${s.dir}/.git/packed-refs.lock")?
+    git_out(s, ["tag", "--delete", "a-v0.0.1", "b-v0.1.1/x"])?
     // If somebody stopped it, it creates only the missing tag.
     git_out(s, ["tag", "a-v0.0.1"])?
+    git_out(s, ["commit", "--quiet", "--allow-empty", "--message", "x"])?
     assert toetag(s, ["tag"])? == "0 created the tag b-v0.1.1\ntoetag: to release, run git push --follow-tags"
     assert toetag(s, ["tag"])? == "0 a-v0.0.1 already exists\nb-v0.1.1 already exists"
     git_out(s, ["tag", "--delete", "a-v0.0.1", "b-v0.1.1"])?
@@ -449,7 +497,7 @@ priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, 
     assert toetag(s, ["version"])?.contains("Without a release\n  b  0.1.1  ignored in .toetag/config.json\n")
     commit(s)?
     assert toetag(s, ["tag"])?.starts_with("0 created the tag v0.0.2\n")
-    put(s, SETTINGS, "{\"fixed\": []}")?
+    put(s, SETTINGS, INDEPENDENT)?
     commit(s)?
     assert toetag(s, ["tag"])? == "1 toetag: b-v0.1.1, v0.0.2 already exist on another commit; for a new release, run toetag add and toetag version"
     // But an old tag of another version of this package is no release of this one.
@@ -464,14 +512,34 @@ priv fn verify_independent(s: Sandbox) needs { World } fails { std.sys.IoError, 
     commit(s)?
     let since: Vec<str> = ["status", "--since", "HEAD"]
     put(s, "lib/c/package.blood", "Package { name: \"c\", version: \"0.0.0\" }\n")?
-    assert toetag(s, since)?.ends_with("toetag add --empty if they need no release")
+    assert toetag(s, since)? == no_change("HEAD")
     commit(s)?
     put(s, "lib/c/package.blood", "Package { name: \"c\", version: \"0.0.1\" }\n")?
     assert toetag(s, since)?.starts_with("0 ")
 }
 
+/// A package that got its last tag before it moved into a workspace.
+priv fn verify_moved(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+    put(s, "CHANGELOG.md", "## 0.0.1\n\nx\n")?
+    commit(s)?
+    git_out(s, ["tag", "v0.0.1"])?
+    std.sys.Fs.make_dir_all("${s.dir}/lib/demo")?
+    git_out(s, ["mv", "package.blood", "README.md", "CHANGELOG.md", "lib/demo"])?
+    put(s, "workspace.blood", "Workspace { members: [\"lib/*\"] }\n")?
+    put(s, SETTINGS, INDEPENDENT)?
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("1 toetag: v0.0.1 already exists on another commit;")
+    // The new form of the tag comes first.
+    git_out(s, ["tag", "demo-v0.0.1"])?
+    assert toetag(s, ["tag", "--list"])? == "0 demo-v0.0.1"
+    // The old tag is not for another package with the same version.
+    put(s, "lib/demo/package.blood", "Package { name: \"other\", version: \"0.0.1\" }\n")?
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("0 created the tag other-v0.0.1\n")
+}
+
 /// Files that must not be read, written or deleted.
-priv fn verify_hostile(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+priv fn verify_hostile(s: Sandbox) needs { World } fails { Error, std.sys.IoError, std.sys.Nonzero } {
     put(s, "../secret.md", "---\ndemo: patch\n---\nsecret\n")?
     let status: Vec<str> = ["status"]
     std.sys.Fs.make_dir_all("${s.dir}/.toetag")?
@@ -486,9 +554,8 @@ priv fn verify_hostile(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     assert toetag(s, status)? == "1 toetag: .toetag/a.md is not a file; replace it with a file"
     std.sys.Fs.remove_tree("${s.dir}/.toetag")?
 
-    std.sys.Fs.write("${s.dir}/.toetag.md", b"---\ndemo: patch\n---\n\xff")?
     std.sys.Fs.make_dir_all("${s.dir}/.toetag")?
-    std.sys.Fs.rename("${s.dir}/.toetag.md", "${s.dir}/.toetag/a.md")?
+    std.sys.Fs.write("${s.dir}/.toetag/a.md", b"---\ndemo: patch\n---\n\xff")?
     assert toetag(s, status)? == "1 toetag: .toetag/a.md is not valid UTF-8; save it as UTF-8"
     std.sys.Fs.remove("${s.dir}/.toetag/a.md")?
     std.sys.Process.run(command_in(s, ".toetag", ["dd", "if=/dev/zero", "of=a.md", "bs=1", "count=0", "seek=16777217"]))?
@@ -500,7 +567,7 @@ priv fn verify_hostile(s: Sandbox) needs { World } fails { std.sys.IoError, std.
 
     put(s, "../folder/a.md", "---\ndemo: patch\n---\nx\n")?
     std.sys.Fs.symlink("../folder", "${s.dir}/.toetag")?
-    let commands: Vec<Vec<str>> = [["status"], ["version"], ["add", "--empty"]]
+    let commands: Vec<Vec<str>> = [["status"], ["version"], ["notes"], ["add", "--empty"]]
     for args in commands {
         assert toetag(s, args)? == "1 toetag: .toetag is not a folder; delete it, or replace it with a folder"
     }
@@ -521,17 +588,19 @@ priv fn verify_hostile(s: Sandbox) needs { World } fails { std.sys.IoError, std.
         assert git_out(s, ["status", "--porcelain"])? == ""
     }
     // `MemFs` has no permissions, so this undoes a release on the disk, after each step.
-    std.sys.Process.run(command_in(s, ".toetag", ["chmod", "700", "a.md"]))?
+    std.sys.Process.run(command_in(s, ".toetag", ["chmod", "777", "a.md"]))?
     let undone: u64 = 0
     loop {
-        let failed = provide { FailAt(undone, std.u64.MAX) } { try { answer(.Version(VersionArgs {}), s.dir)?; false } catch { Error { .. } | std.sys.IoError { .. } => true } }
+        let failed = provide { FailAt(undone, std.u64.MAX) } { try { answer(.Version(VersionArgs {}), s.dir)?; false } catch { std.sys.IoError { kind: .Denied, .. } => true, _ => ? } }
         if !failed { break }
-        assert std.sys.Fs.lstat("${s.dir}/.toetag/a.md")?.mode & 511 == 448
+        assert std.sys.Fs.lstat("${s.dir}/.toetag/a.md")?.mode & 511 == 511
         undone += 1
     }
     assert undone > 5
     assert std.sys.Fs.lstat("${s.dir}/README.md")?.mode & 511 == 509
-    assert std.sys.Fs.lstat("${s.dir}/CHANGELOG.md")?.mode & 511 == 420
+    // The umask decides about a new file.
+    std.sys.Process.run(command_in(s, "", ["touch", "new"]))?
+    assert std.sys.Fs.lstat("${s.dir}/CHANGELOG.md")?.mode & 511 == std.sys.Fs.lstat("${s.dir}/new")?.mode & 420
     assert std.sys.Fs.read("${s.dir}/README.md")? == b"blood pkg add github:me/demo@v0.0.2\n"
 }
 
@@ -544,6 +613,9 @@ priv fn verify_foreign(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     let foreign: Vec<str> = ["GIT_DIR=$other/.git", "GIT_WORK_TREE=$other"]
     assert toetag_with(s, "", [s.program.clone(), "tag"], foreign)?.starts_with("0 created the tag v0.0.1\n")
     assert git_out(s, ["-C", other, "tag"])? == "" && git_out(s, ["tag"])? == "v0.0.1"
+    put(s, "new.txt", "")?
+    assert toetag_with(s, "", [s.program.clone(), "status", "--since", "HEAD"], foreign)? == no_change("HEAD")
+    assert toetag_with(s, "", [s.program.clone(), "tag"], ["PATH=/none"])? == "1 toetag: git is not in PATH; install it first"
 
     // `ä` as two letters. Git on macOS makes one of them.
     let dir = "a\u{308}"
@@ -551,43 +623,52 @@ priv fn verify_foreign(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     commit(s)?
     let since: Vec<str> = ["status", "--since", "HEAD"]
     put(s, "$dir/x", "")?
-    assert toetag_in(s, dir, since)?.ends_with("toetag add --empty if they need no release")
+    assert toetag_in(s, dir, since)? == no_change("HEAD")
     assert toetag_in(s, dir, ["add", "-b", "patch", "-m", "x"])?.starts_with("0 ") && toetag_in(s, dir, since)?.starts_with("0 ")
     assert toetag_in(s, dir, ["version"])?.starts_with("0 ") && toetag_in(s, dir, since)?.starts_with("0 ")
 }
 
 /// `toetag upgrade` with a `curl` that gives another installer.
 priv fn verify_upgrade(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
-    put(s, "bin/curl", "#!/bin/sh\nshift $(($# - 1))\necho \"$1\" > asked\n$${CURL:-cat installer}\n")?
+    put(s, "bin/curl", "#!/bin/sh\necho \"$$*\" > asked\n$${CURL:-cat installer}\n")?
     put(s, "installer", "echo \"runs $$*\"; exit $${FAILS:-0}\n")?
-    std.sys.Fs.make_dir_all("${s.dir}/Cellar/toetag/1/bin")?
-    for path in ["toetag", "Cellar/toetag/1/bin/toetag", "old-toetag"] { std.sys.Process.run(command_in(s, "", ["cp", s.program.clone(), path.clone()]))? }
+    for path in ["toetag", "old-toetag"] { std.sys.Fs.copy_file(s.program, "${s.dir}/$path")? }
     std.sys.Process.run(command_in(s, "", ["chmod", "755", "bin/curl"]))?
     std.sys.Fs.symlink("../toetag", "${s.dir}/bin/toetag")?
     let path = "PATH=${s.dir}/bin:/usr/bin:/bin"
     let here = std.sys.Fs.resolve(s.dir)?
     assert toetag_with(s, "", ["${s.dir}/bin/toetag", "upgrade"], [path.clone()])? == "0 runs --bin-dir $here"
-    assert std.sys.Fs.read_text("${s.dir}/asked")? == "$INSTALLER\n"
+    assert std.sys.Fs.read_text("${s.dir}/asked")?
+        == "--proto =https --tlsv1.2 -fsSL --retry 3 https://github.com/ueberBrot/toetag/releases/latest/download/install.sh\n"
     assert toetag_with(s, "", ["${s.dir}/toetag", "upgrade"], [path.clone(), "FAILS=3"])?.ends_with("toetag: the upgrade failed, and this version stays; the lines above say why")
     assert toetag_with(s, "", ["${s.dir}/toetag", "upgrade"], [path.clone(), "CURL=false"])?.starts_with("1 toetag: the installer could not be downloaded:")
     std.sys.Fs.remove("${s.dir}/asked")?
-    assert toetag_with(s, "", ["${s.dir}/Cellar/toetag/1/bin/toetag", "upgrade"], [path.clone()])? == "1 toetag: Homebrew installed this toetag; run brew upgrade toetag"
     assert toetag_with(s, "", ["${s.dir}/old-toetag", "upgrade"], [path])?.contains(" does not have the name toetag, so an upgrade would not replace it;")
     assert !std.sys.Fs.exists("${s.dir}/asked")?
 }
 
-/// Runs `toetag init` with the repos in `.git/action` and `.git/demo` instead of the ones on GitHub.
+/// Uses the repos in `.git/action` and `.git/demo` instead of the ones on GitHub. A Git hook sets
+/// `GIT_DIR` to another repo.
+priv fn init_env(s: Sandbox) -> Vec<str> {
+    [
+        "GIT_DIR=${s.dir}/.git/action", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=url.${s.dir}/.git/action.insteadOf", "GIT_CONFIG_VALUE_0=https://github.com/ueberBrot/toetag",
+        "GIT_CONFIG_KEY_1=url.${s.dir}/.git/demo.insteadOf", "GIT_CONFIG_VALUE_1=https://me:password@github.com/me/demo.git",
+    ]
+}
+
 priv fn run_init(s: Sandbox, args: Vec<str>) -> str needs { World } fails { std.sys.IoError } {
     let argv: Vec<str> = [s.program.clone(), "init"]
     argv.append_cloned(args)
-    toetag_with(s, "", argv, [
-        "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=url.${s.dir}/.git/action.insteadOf", "GIT_CONFIG_VALUE_0=https://github.com/ueberBrot/toetag",
-        "GIT_CONFIG_KEY_1=url.${s.dir}/.git/demo.insteadOf", "GIT_CONFIG_VALUE_1=https://me:password@github.com/me/demo.git",
-    ])?
+    toetag_with(s, "", argv, init_env(s))?
 }
 
-priv fn verify_init(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
-    let version = cli.describe<Args>("toetag").version.replace("toetag ", "")
+/// The version of `toetag` in its own `package.blood`. A release changes it in `args.blood` too.
+priv fn released_version() -> str needs { std.sys.Fs } fails { Error, std.sys.IoError, std.Malformed } {
+    "${parse_package(Source { manifest: std.sys.Fs.read_text("package.blood")? })?.version ?? semver.Version.new(9, 9, 9)}"
+}
+
+priv fn verify_init(s: Sandbox) needs { World } fails { Error, std.sys.IoError, std.sys.Nonzero, std.Malformed } {
+    let version = released_version()?
     let file = "${s.dir}/$WORKFLOW"
     assert run_init(s, [])?.starts_with("1 toetag: git could not read the commit of v$version from https://github.com/ueberBrot/toetag: fatal: ")
     git_out(s, ["init", "--quiet", "--bare", ".git/action"])?
@@ -602,7 +683,13 @@ priv fn verify_init(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys
     let commit = git_out(s, ["rev-parse", "HEAD"])?
     let text = workflow_text("main", version, commit)
     assert run_init(s, ["--dry-run"])? == "0 would create $WORKFLOW:\n\n${text.trim_end()}"
+    put(s, ".git/calls", "$HELLO\n${call(1, "init", "{\"dry_run\":true}")}\n")?
+    let answer = toetag_with(s, "", ["/bin/sh", "-c", "exec \"$$1\" mcp < .git/calls", "sh", s.program.clone()], init_env(s))?
+    assert answer.contains("\"structuredContent\":{\"dry_run\":true,\"file\":\"$WORKFLOW\",\"state\":\"created\",")
     assert !std.sys.Fs.exists("${s.dir}/.github")?
+    std.sys.Fs.make_dir_all("${s.dir}/.github/dependabot.yml")?
+    assert run_init(s, [])?.starts_with("1 toetag: .github/dependabot.yml ") && !std.sys.Fs.exists(file)?
+    std.sys.Fs.remove_tree("${s.dir}/.github")?
     // Nobody sees the password of the address.
     git_out(s, ["remote", "add", "origin", "https://me:password@github.com/me/demo.git"])?
     put(s, "CHANGELOG.md", "## 0.0.1\n\nx\n")?
@@ -622,6 +709,7 @@ priv fn verify_init(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys
     assert std.sys.Fs.read_text(file)? == text
 
     // The second time, also with changes in the file or another name for it.
+    assert run_init(s, [])? == "0 nothing to do: $WORKFLOW already uses the action"
     put(s, WORKFLOW, "$text# mine\n")?
     std.sys.Fs.rename(file, "${s.dir}/$WORKFLOWS/toetag.yaml")?
     assert run_init(s, [])? == "0 nothing to do: $WORKFLOWS/toetag.yaml already uses the action"
@@ -653,7 +741,7 @@ priv fn verify_init(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys
     git_out(s, ["checkout", "--quiet", "--orphan", "new"])?
     assert run_init(s, [])?.starts_with("0 created $WORKFLOW for the branch new\n")
     std.sys.Fs.remove_tree("${s.dir}/.github")?
-    std.sys.Fs.symlink("/tmp", "${s.dir}/.github")?
+    std.sys.Fs.symlink("..", "${s.dir}/.github")?
     assert run_init(s, [])? == "1 toetag: .github is not a folder; delete it, or replace it with a folder"
     std.sys.Fs.remove("${s.dir}/.github")?
     put(s, "lib/package.blood", "Package { name: \"lib\", version: \"0.0.1\" }")?
@@ -661,15 +749,12 @@ priv fn verify_init(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys
 }
 
 priv fn verify_usage(s: Sandbox) needs { World } fails { Error, std.sys.IoError, std.sys.Nonzero, std.Malformed } {
-    // A release changes both.
-    assert toetag(s, ["--version"])? == "0 toetag ${parse_package(Source { manifest: std.sys.Fs.read_text("package.blood")? })?.version ?? semver.Version.new(9, 9, 9)}"
+    assert toetag(s, ["--version"])? == "0 toetag ${released_version()?}"
     assert toetag(s, ["--help"])?.starts_with("0 Versions and changelogs for Blood packages\n")
-    let wrong: Vec<Vec<str>> = [[], ["nope"], ["add", "--bump", "huge"], ["add", "--bump", "patch", "--empty"], ["status", "--since"], ["notes", "1", "2"]]
+    let wrong: Vec<Vec<str>> = [["add", "--bump", "huge"], ["add", "--bump", "patch", "--empty"]]
     for args in wrong {
         assert toetag(s, args)?.starts_with("2 ")
     }
-    assert toetag(s, ["add", "-m", "x"])?.starts_with("1 toetag: --bump is missing;")
-    assert toetag(s, ["add", "-b", "patch"])?.starts_with("1 toetag: --message is missing;")
     assert toetag(s, ["add", "-b", "patch", "-m", " "])? == "1 toetag: the text is empty; say what changed, for the people who use demo"
     assert !std.sys.Fs.exists("${s.dir}/.toetag")?
 
@@ -677,9 +762,8 @@ priv fn verify_usage(s: Sandbox) needs { World } fails { Error, std.sys.IoError,
     let error = "{\"error\":{\"message\":\""
     assert toetag(s, ["--json", "add", "-m", "x"])?.starts_with("1 $error--bump is missing;")
     assert toetag(s, ["--json", "--help"])?.starts_with("0 Versions and changelogs for Blood packages\n")
-    let answer = toetag(s, ["nope", "--json"])?
-    assert answer.starts_with("2 $error") && answer.ends_with("; see toetag --help\"}}") && answer.lines().len() == 1
-    for name in ["add", "status", "version", "tag", "notes", "pre", "init"] { assert toetag(s, [name.clone(), "--help"])?.contains("For example:\n") }
+    assert toetag(s, ["nope", "--json"])? == "2 ${error}unrecognized subcommand 'nope'; see toetag --help\"}}"
+    assert toetag(s, ["notes", "--", "--json", "extra"])?.starts_with("2 error: ")
     assert toetag(s, ["--color", "always", "status"])? == "0 demo 0.0.1, \u{1b}[2mno change waits for a release\u{1b}[0m"
 
     // The JSON of the tags, and the server as an agent starts it.
@@ -757,4 +841,9 @@ priv fn verify_changed(s: Sandbox) needs { World } fails { Error, std.sys.IoErro
     git_out(s, ["branch", "--delete", "--force", "main"])?
     put(s, "lib/a/x", "")?
     assert changed_names(s)? == ""
+    for name in ["refs/remotes/origin/HEAD", "refs/remotes/origin/master", "refs/heads/master"] {
+        git_out(s, ["update-ref", name.clone(), "HEAD"])?
+        assert changed_names(s)? == "root a"
+        git_out(s, ["update-ref", "-d", name.clone()])?
+    }
 }

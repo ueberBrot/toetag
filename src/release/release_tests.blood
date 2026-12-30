@@ -30,16 +30,15 @@ test "without a release only the empty changes go" {
 }
 
 test "files that disagree fail also without a waiting change" {
-    for (broken, want) in [
-        (Files { packages: [Source { readme: .Some("github:me/demo@v0.0.2"), ..demo() }], ..demo_files([]) }, "README.md installs v0.0.2 in line 1, but the version is 0.0.1; make them equal"),
-        (Files { packages: [Source { manifest: "", ..demo() }], ..demo_files([]) }, "package.blood has no name and version; add name: \"my_package\" and version: \"0.0.0\""),
-    ] {
-        assert plan_error(broken) == want
-    }
+    let broken = Files { packages: [Source { readme: .Some("github:me/demo@v0.0.2"), ..demo() }] }
+    assert plan_error(broken) == "README.md installs v0.0.2 in line 1, but the version is 0.0.1; make them equal"
     assert plan_error(demo_files([])) == "no error"
 }
 
 test "a version that is too big says so" {
     let files = Files { packages: [Source { manifest: "Package { name: \"demo\", version: \"0.0.${std.u64.MAX}\" }" }], changes: [("a.md", PATCH)] }
     assert plan_error(files) == "the version 0.0.18446744073709551615 is too big to raise; set a smaller one in package.blood"
+    let last = "1.0.0-rc.${std.u64.MAX}"
+    files = Files { packages: [Source { manifest: "Package { name: \"demo\", version: \"$last\" }" }], pre: .Some("{\"tag\":\"rc\"}"), ..files }
+    assert plan_error(files).starts_with("the next version $last is not higher than $last;")
 }

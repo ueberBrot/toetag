@@ -2,9 +2,4 @@
 namespace toetag
 
 /// What is wrong, where, and how to fix it.
-@derive(Eq)
-pub struct Error { message: str }
-
-impl Show for Error {
-    fn show(x: Self, mut s: str) { s.push(x.message) }
-}
+priv struct Error { message: str }

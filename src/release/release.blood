@@ -7,6 +7,8 @@ priv struct Files {
     workspace: bool = false
     /// The folder of the package or the workspace, from the root folder of the Git repo.
     folder: str = ""
+    /// The name of the repo on GitHub, such as `me/demo`, if it is known.
+    origin: Option<str> = .None
     packages: Vec<Source>
     /// The README of a workspace without a package in its first folder.
     readme: Option<str> = .None
@@ -17,7 +19,6 @@ priv struct Files {
 }
 
 /// A change of one file. `.None` means that there is no file, before or after.
-@derive(Eq, Show)
 priv struct Edit { path: str, old: Option<str>, new: Option<str> }
 
 priv struct Plan {
@@ -46,22 +47,17 @@ priv fn plan(files: Files) -> Plan fails { Error } {
     let groups = make_groups(settings, packages)?
     let pre: Option<Pre> = if files.pre is .Some(source) { .Some(read_json(PRE, source)?) } else { .None }
     let tag: Option<str> = if pre is .Some(p) && !p.exit { .Some(p.tag.clone()) } else { .None }
-    let used = if pre is .Some(p) { p.used.clone() } else { [] }
+    let used = if pre is .Some(p) { p.used } else { [] }
     used.sort()
-    used.dedup()
 
     // The changes that no release has yet, and those that go into the next one.
     let waiting: Vec<Change> = []
     let released: Vec<Change> = []
-    let seen: u64 = 0
     for (name, source) in files.changes {
         let change = parse_change(name, source, packages[0].name)?
         let ignored = check_packages(change, files, packages)?
         // The stable release needs the changes of all pre-releases again.
-        if (try used.binary_search(name)).is_ok() {
-            seen += 1
-            if tag.is_some() { continue }
-        }
+        if tag.is_some() && (try used.binary_search(name)).is_ok() { continue }
         waiting.push(change.clone())
         if !ignored { released.push(move change) }
     }
@@ -85,16 +81,17 @@ priv fn plan(files: Files) -> Plan fails { Error } {
 
     // Before other checks, because a release that was stopped can fail there too.
     for package in packages { check_newest(package)? }
-    if seen < used.len() {
-        let names = [name.clone() for (name, _) in files.changes]
-        names.sort()
-        let lost = used.find({ name => (try names.binary_search(name)).is_err() }) ?? ""
-        fail Error { message: "$PRE names $lost, but .toetag/ has no such file; restore it with git, or delete the name" }
+    let names = [name.clone() for (name, _) in files.changes]
+    names.sort()
+    for name in used {
+        if (try names.binary_search(name)).is_err() {
+            fail Error { message: "$PRE names $name, but .toetag/ has no such file; restore it with git, or delete the name" }
+        }
     }
-    // Only the settings decide, so that a new package does not change the form of the tags.
-    let one_tag = !files.workspace || settings.fixed is .None && settings.linked.is_empty()
+    // In a workspace, only the settings decide, so that a new package does not change the form of the tags.
+    let one_tag = !files.workspace || has_one_version(settings)
     let note = ""
-    let edits = make_edits(files, packages, uses, bumps, released, one_tag, mut note)?
+    let edits = make_edits(files, packages, uses, bumps, released, pre, one_tag, mut note)?
     Plan { packages, changes: waiting, one_tag, edits, note }
 }
 
@@ -121,12 +118,11 @@ priv fn parse_packages(files: Files) -> Vec<Package> fails { Error } {
 
 /// Whether the end of the pre-releases gives the package a stable version.
 priv fn is_prerelease(package: Package) -> bool {
-    has_releases(package) && if package.version is .Some(version) { version.is_prerelease() } else { false }
+    !package.ignored && package.version is .Some(version) && version.is_prerelease()
 }
 
 priv fn index_of(packages: Vec<Package>, name: str) -> Option<u64> {
-    for i in 0..packages.len() { if packages[i].name == name { return .Some(i) } }
-    .None
+    packages.find_index({ package => package.name == name })
 }
 
 /// Fails if a package of `change` does not exist or can't have a release. Returns whether the
@@ -140,7 +136,7 @@ priv fn check_packages(change: Change, files: Files, packages: Vec<Package>) -> 
             fail Error { message: "$path is for the package \"$name\", but $have; correct the name" }
         }
         if packages[i].version.is_none() {
-            fail Error { message: "$path is for the package \"$name\", which has no version; add version: \"0.0.0\" to ${file_of(packages[i].dir, "package.blood")}" }
+            fail Error { message: "$path is for the package \"$name\", which has no version; add version: \"0.0.0\" to ${std.path.join(packages[i].dir, "package.blood")}" }
         }
         if packages[i].ignored { ignored += 1 }
     }
@@ -201,56 +197,55 @@ priv fn raise_group(mut packages: Vec<Package>, bumps: Vec<Option<Bump>>, group:
 /// What a release does to the files. The changelogs come first and the versions last: if the user
 /// stops `toetag version`, the next run finds that they disagree, and releases no change twice.
 priv fn make_edits(
-    files: Files, packages: Vec<Package>, uses: Vec<Vec<u64>>, bumps: Vec<Option<Bump>>, released: Vec<Change>, one_tag: bool, mut note: str,
+    files: Files, packages: Vec<Package>, uses: Vec<Vec<u64>>, bumps: Vec<Option<Bump>>, released: Vec<Change>, pre: Option<Pre>, one_tag: bool,
+    mut note: str,
 ) -> Vec<Edit> fails { Error } {
     let edits: Vec<Edit> = []
     for i in 0..packages.len() {
-        let next = packages[i].next.clone() ?? continue
+        let next = packages[i].next ?? continue
         let own: Vec<(Bump, str)> = []
         for change in released {
             for (name, bump) in change.bumps { if name == packages[i].name { own.push((bump, change.text.clone())) } }
         }
         let text = if !own.is_empty() { render_changes(own) } else {
-            let updated: Vec<u64> = []
+            let updated: Vec<str> = []
             find_updated(i, packages, uses, bumps, mut updated, mut [i])
-            let names = ["`${packages[u].name}` ${packages[u].next ?? continue}" for u in updated]
-            if names.is_empty() { NO_CHANGES } else { "### Patch Changes\n\n- Updated dependencies: ${std.text.join(names, ", ")}" }
+            if updated.is_empty() { NO_CHANGES } else { render_changes([(.Patch, "Updated dependencies: ${std.text.join(updated, ", ")}")]) }
         }
         let changelog = add_section(packages[i], next.to_str(), text)?
-        edits.push(Edit { path: file_of(packages[i].dir, "CHANGELOG.md"), old: packages[i].files.changelog.clone(), new: .Some(changelog) })
+        edits.push(Edit { path: std.path.join(packages[i].dir, "CHANGELOG.md"), old: packages[i].files.changelog.clone(), new: .Some(changelog) })
     }
-    let readmes = [(file_of(package.dir, "README.md"), package.files.readme.clone() ?? continue) for package in packages]
+    let readmes = [(std.path.join(package.dir, "README.md"), package.files.readme.clone() ?? continue) for package in packages]
     if files.readme is .Some(text) { readmes.push(("README.md", text.clone())) }
-    let texts = update_readmes(readmes, packages, files.folder, one_tag, mut note)?
+    let texts = update_readmes(readmes, packages, files.folder, one_tag, files.origin, mut note)?
     for i in 0..readmes.len() {
         let (path, old) = readmes[i].clone()
         if texts[i] != old { edits.push(Edit { path, old: .Some(old), new: .Some(texts[i].clone()) }) }
     }
-    edits.append_move(clean_up(files, released)?)
+    edits.append_move(clean_up(files, pre.clone() ?? Pre { tag: "", exit: true }, released))
     for package in packages {
-        let next = package.next.clone() ?? continue
-        let old = package.version.clone() ?? continue
-        let manifest = splice(package.files.manifest, package.at, old.formatted_len(), next.to_str())
-        edits.push(Edit { path: file_of(package.dir, "package.blood"), old: .Some(package.files.manifest.clone()), new: .Some(manifest) })
+        let next = package.next ?? continue
+        let old = package.version ?? continue
+        let source = package.files.manifest
+        let manifest = "${source[..package.at]}$next${source[package.at + old.formatted_len()..]}"
+        edits.push(Edit { path: std.path.join(package.dir, "package.blood"), old: .Some(package.files.manifest.clone()), new: .Some(manifest) })
     }
     edits
 }
 
 /// Finds the nearest packages with a new version behind package `at`.
-priv fn find_updated(at: u64, packages: Vec<Package>, uses: Vec<Vec<u64>>, bumps: Vec<Option<Bump>>, mut updated: Vec<u64>, mut seen: Vec<u64>) {
+priv fn find_updated(at: u64, packages: Vec<Package>, uses: Vec<Vec<u64>>, bumps: Vec<Option<Bump>>, mut updated: Vec<str>, mut seen: Vec<u64>) {
     for i in uses[at] {
         if seen.contains(i) || bumps[i].is_none() { continue }
         seen.push(i)
-        if packages[i].next.is_some() { updated.push(i) } else { find_updated(i, packages, uses, bumps, mut updated, mut seen) }
+        if packages[i].next is .Some(next) { updated.push("`${packages[i].name}` $next") } else { find_updated(i, packages, uses, bumps, mut updated, mut seen) }
     }
 }
 
 /// Deletes the change files of a release. A pre-release keeps them for the stable release, and only
 /// notes that it has them.
-priv fn clean_up(files: Files, released: Vec<Change>) -> Vec<Edit> fails { Error } {
+priv fn clean_up(files: Files, move pre: Pre, released: Vec<Change>) -> Vec<Edit> {
     let edits: Vec<Edit> = []
-    let source = files.pre ?? "{\"tag\":\"\",\"exit\":true}"
-    let pre: Pre = read_json(PRE, source)?
     // `released` has the same order.
     let at: u64 = 0
     for (name, text) in files.changes {

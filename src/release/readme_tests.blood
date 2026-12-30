@@ -7,14 +7,14 @@ priv fn with_versions(dir: str, name: str, version: str, next: str) -> Package {
 }
 
 priv fn readme(text: str) -> str {
-    try { update_readmes([("README.md", text.clone())], [with_versions("", "demo", "0.1.0", "0.1.10")], "", true, mut "")?[0].clone() } catch { e => e.message }
+    try { update_readmes([("README.md", text.clone())], [with_versions("", "demo", "0.1.0", "0.1.10")], "", true, .None, mut "")?[0].clone() } catch { e => e.message }
 }
 
 /// Two packages in the folders `lib/a` and `b`, with one tag for both or not.
 priv fn readme_of_two(text: str, one_tag: bool) -> str {
     let packages: Vec<Package> = [with_versions("lib/a", "a", "0.1.0", "0.1.1"), with_versions("b", "a-v1", "1.0.0-rc.1", "1.0.0")]
     if one_tag { packages[1] = with_versions("b", "b", "0.1.0", "0.1.1") }
-    try { update_readmes([("README.md", text.clone())], packages, "", one_tag, mut "")?[0].clone() } catch { e => e.message }
+    try { update_readmes([("README.md", text.clone())], packages, "", one_tag, .Some("me/repo"), mut "")?[0].clone() } catch { e => e.message }
 }
 
 test "a workspace has install lines with a folder or a name" {
@@ -22,16 +22,24 @@ test "a workspace has install lines with a folder or a name" {
     assert readme_of_two(one, true) == one.replace("0.1.0", "0.1.1")
     let named = "github:me/repo@a-v0.1.0 --path lib/a, github:me/repo@a-v1-v1.0.0-rc.1."
     assert readme_of_two(named, false) == "github:me/repo@a-v0.1.1 --path lib/a, github:me/repo@a-v1-v1.0.0."
-    for other in ["github:me/repo@v0.1.0 --path lib", "github:me/repo@v0.1.0", "github:me/repo@v0.1.0 --path lib/a/x", "github:me/repo@a-v0.1.0"] {
+    for other in ["github:me/repo@v0.1.0 --path lib", "github:me/repo@v0.1.0", "github:me/repo@v0.1.0 --path lib/a/x", "github:me/repo@a-v0.0.9"] {
         assert readme_of_two(other, true) == other
     }
     // The tag of one package can install another one.
     assert readme_of_two("github:me/repo@a-v0.1.0 --path b", false) == "github:me/repo@a-v0.1.1 --path b"
-    for other in ["github:me/repo@v0.1.0 --path lib/a", "github:me/repo@c-v0.1.0", "github:me/repo@xa-v0.1.0"] {
+    for other in ["github:me/repo@v0.0.9 --path lib/a", "github:me/repo@c-v0.1.0", "github:me/repo@xa-v0.1.0"] {
         assert readme_of_two(other, false) == other
     }
     assert readme_of_two("github:me/repo@v0.1.0 --path b\ngithub:me/repo@v0.0.9 --path lib/a", true)
         == "README.md installs v0.0.9 in line 2, but the version is 0.1.0; make them equal"
+}
+
+test "the tag gets the new form after a change of the settings" {
+    assert readme_of_two("github:me/repo@v0.1.0 --path lib/a, github:me/repo@v1.0.0-rc.1 --path b.", false) == "github:me/repo@a-v0.1.1 --path lib/a, github:me/repo@a-v1-v1.0.0 --path b."
+    assert readme_of_two("github:me/repo@a-v0.1.0 --path lib/a", true) == "github:me/repo@v0.1.1 --path lib/a"
+    // Without a release, there is no tag with the new form yet.
+    let text = "github:me/repo@v0.1.0 --path a"
+    assert update_readmes([("README.md", text.clone())], [with_versions("a", "a", "0.1.0", ""), with_versions("b", "b", "0.1.0", "0.1.1")], "", false, .Some("me/repo"), mut "")? == [text]
 }
 
 test "the readme changes only in the install lines of the package" {
@@ -39,7 +47,7 @@ test "the readme changes only in the install lines of the package" {
         ("blood pkg add github:me/demo@v0.1.0\n", "blood pkg add github:me/demo@v0.1.10\n"),
         ("`github:me/demo@v0.1.0`. See github:a-b/demo@v0.1.0.", "`github:me/demo@v0.1.10`. See github:a-b/demo@v0.1.10."),
         ("github:me/demo@v0.1.0 or github:me/demo@v0.0.9", "github:me/demo@v0.1.10 or github:me/demo@v0.0.9"),
-        ("github:me_x/demo@v0.1.0", "github:me_x/demo@v0.1.10"),
+        ("github:me_x/demo@v0.1.0", "github:me_x/demo@v0.1.10"), ("github:me/demo.git@v0.1.0", "github:me/demo.git@v0.1.10"),
         ("github:me/demo@v0.0.9 and é github:me/demo@v0.1.0", "github:me/demo@v0.0.9 and é github:me/demo@v0.1.10"),
     ] {
         assert readme(old) == new
@@ -47,7 +55,7 @@ test "the readme changes only in the install lines of the package" {
     for text in [
         "", "demo v0.1.0", "github:me/other@v0.1.0", "github:me/my-demo@v0.1.0", "github:me/demo.x@v0.1.0", "github:/demo@v0.1.0", "/demo@v0.1.0",
         "gitlab:me/demo@v0.1.0", "github:me/demo@v<version>", "github:me/demo@v", "github:me/demo@0.1.0", "github:me/x/demo@v0.1.0",
-        "é/demo@v0.1.0",
+        "é/demo@v0.1.0", "github:me/demo", "github:me/demo v0.1.0", "github:me demo@v0.1.0", "github:me/demo@v0.1.0/docs",
     ] {
         assert readme(text) == text
     }
@@ -62,16 +70,27 @@ test "the options of an install line can have any order and form" {
         "github:me/repo@v0.1.0 --path ./lib/a/", "github:me/repo@v0.1.0 --path \"lib/a\"", "Run `blood pkg add github:me/repo@v0.1.0 --path lib/a`.",
         "Run github:me/repo@v0.1.0 --path lib/a.", "blood pkg add github:me/repo@v0.1.0 \\\n  --path lib/a\n", "blood pkg add --path lib/a \\\r\n  github:me/repo@v0.1.0",
         "<code>github:me/repo@v0.1.0 --path lib/a</code>", "blood pkg add github:me/repo@v0.1.0 --path b && blood pkg add github:me/repo@v0.1.0 --path lib/a",
+        "blood pkg add github:me/repo@v0.1.0 --path \\\n  lib/a\n", "github:me/repo@v0.1.0 --path 'lib/a'", "(github:me/repo@v0.1.0 --path lib/a), x",
+        "github:me/repo@v0.1.0 --path lib/a: x", "github:me/repo@v0.1.0 --path lib/a, x", "run: \"blood pkg add github:me/repo@v0.1.0 --path lib/a\"",
     ] {
         assert readme_of_two(line, true) == line.replace("0.1.0", "0.1.1")
     }
     // These options are for other commands.
     assert readme_of_two("Use github:me/repo@v0.1.0 --path b or github:me/repo@v0.1.0", true) == "Use github:me/repo@v0.1.1 --path b or github:me/repo@v0.1.0"
-    for line in ["github:me/repo@v0.1.0\n--path lib/a", "github:me/repo@v0.1.0; x --path lib/a", "x --path lib/a github:me/x@v0.0.1 github:me/repo@v0.1.0", "github:me/repo@v0.1.0 --path", "--path lib/a | github:me/repo@v0.1.0"] {
+    for line in [
+        "github:me/repo@v0.1.0\n--path lib/a", "github:me/repo@v0.1.0; x --path lib/a", "x --path lib/a github:me/x@v0.0.1 github:me/repo@v0.1.0",
+        "github:me/repo@v0.1.0 --path", "--path lib/a | github:me/repo@v0.1.0", "x --path lib/a & github:me/repo@v0.1.0", "github:me/repo@v0.1.0 --path \" x\"",
+    ] {
         assert readme_of_two(line, true) == line
     }
     assert readme("github:me/blood-demo@v0.1.0 --name demo") == "github:me/blood-demo@v0.1.10 --name demo"
-    assert readme("github:me/demo@v0.1.0 --name other, github:me/demo@v0.1.0 --path .") == "github:me/demo@v0.1.0 --name other, github:me/demo@v0.1.10 --path ."
+    let packages: Vec<Package> = [with_versions("", "demo", "0.1.0", "0.1.10")]
+    let named = "github:me/demo@v0.1.0 --name other, github:me/demo@v0.1.0"
+    assert update_readmes([("README.md", "$named --path .")], packages, "", true, .Some("me/demo"), mut "")? == ["github:me/demo@v0.1.0 --name other, github:me/demo@v0.1.10 --path ."]
+    for option in ["--path \"lib/my app\"", "--path='lib/my app'"] {
+        let texts = update_readmes([("README.md", "github:me/repo@v0.1.0 $option x")], [with_versions("lib/my app", "a", "0.1.0", "0.1.1")], "", true, .Some("me/repo"), mut "")?
+        assert texts == ["github:me/repo@v0.1.1 $option x"]
+    }
 }
 
 test "install lines of other repos stay" {
@@ -86,14 +105,35 @@ test "install lines of other repos stay" {
     assert readme_of_two("github:x/y@a-v3.0.0\ngithub:me/repo@a-v0.1.0", false) == "github:x/y@a-v3.0.0\ngithub:me/repo@a-v0.1.1"
 }
 
+const OWN: str = "github:me/demo@v0.1.0"
+const BY_PATH: str = "github:me/demo@v0.1.0 --path lib/a"
+const FORK: str = "github:other/demo@v0.1.0"
+const OLD: str = "github:other/demo@v0.0.9"
+
+test "only the lines of the repo change, and a note says if none is sure" {
+    let packages: Vec<Package> = [with_versions("", "demo", "0.1.0", "0.1.1"), with_versions("lib/a", "a", "0.1.0", "0.1.1")]
+    let cases: Vec<(str, Vec<str>, Vec<str>, bool)> = [
+        ("me/demo", [OWN, BY_PATH, FORK, FORK, OLD], [OWN, BY_PATH], false), ("Me/Demo", [OWN], [OWN], false), ("me/demo", ["github:ME/demo@v0.1.0"], ["github:ME/demo@v0.1.0"], false),
+        ("me/new-name", [OWN, BY_PATH], [], true), ("me/demo", [FORK], [], true), ("me/demo", [OLD], [], false),
+        ("", [OWN, FORK], [OWN, FORK], false), ("", [OWN, BY_PATH], [OWN], true), ("", [BY_PATH], [], true), ("me/demo", [], [], false),
+    ]
+    for (origin, lines, changed, has_note) in cases {
+        let note = ""
+        let texts = update_readmes([("README.md", ""), ("lib/a/README.md", std.text.join(lines, "\n"))], packages, "", true, if origin.is_empty() { .None } else { .Some(origin.clone()) }, mut note)?
+        let want = [if changed.contains(line) { line.replace("v0.1.0", "v0.1.1") } else { line.clone() } for line in lines]
+        assert texts == ["", std.text.join(want, "\n")]
+        assert note.ends_with("; look at lib/a/README.md") == has_note && note.is_empty() != has_note
+    }
+}
+
 test "one tag is also for packages without a release" {
-    let packages: Vec<Package> = [with_versions("a", "a", "0.1.0", "0.2.0"), with_versions("old", "old", "0.0.5", ""), with_versions("tools", "tools", "", "")]
+    let packages: Vec<Package> = [with_versions("a", "a", "0.1.0", "0.2.0"), with_versions("old", "old", "3.0.0", ""), with_versions("tools", "tools", "", ""), with_versions("new", "new", "0.0.0", "0.2.0")]
     packages[1].ignored = true
     let text = "github:me/repo@v0.1.0 --path ws/a\ngithub:me/repo@v0.1.0 --path ws/old\ngithub:me/repo@v0.1.0 --path ws/tools\n"
-    assert update_readmes([("README.md", text.clone())], packages, "ws", true, mut "")? == [text.replace("0.1.0", "0.2.0")]
+    assert update_readmes([("README.md", text.clone())], packages, "ws", true, .Some("me/repo"), mut "")? == [text.replace("0.1.0", "0.2.0")]
     // An ignored package has no tag of its own.
-    let named = "github:me/repo@old-v0.0.5\ngithub:me/repo@old-v0.0.4\ngithub:me/repo@a-v0.1.0\n"
-    assert update_readmes([("README.md", named.clone())], packages, "ws", false, mut "")? == [named.replace("0.1.0", "0.2.0")]
+    let named = "github:me/repo@old-v3.0.0\ngithub:me/repo@old-v2.9.9\ngithub:me/repo@a-v0.1.0\n"
+    assert update_readmes([("README.md", named.clone())], packages, "ws", false, .Some("me/repo"), mut "")? == [named.replace("0.1.0", "0.2.0")]
 }
 
 test "a file with many install lines does not take long" {

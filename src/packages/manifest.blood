@@ -25,11 +25,8 @@ priv struct Package {
     next: Option<semver.Version> = .None
 }
 
-/// Whether `toetag version` can give the package a new version.
-priv fn has_releases(package: Package) -> bool { package.version.is_some() && !package.ignored }
-
 /// A use of a package that can be in the same workspace.
-@derive(Eq, Show)
+@derive(Eq)
 priv struct Dep { name: str, folder: Option<str> }
 
 /// A word or a sign in a line of a Blood file.
@@ -43,24 +40,21 @@ priv struct Block {
     end: u64
 }
 
-/// The file `name` in the folder `dir`, as a path from the folder with `.toetag/`.
-priv fn file_of(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
-
-/// The package of the files `source`.
 priv fn parse_package(source: Source) -> Package fails { Error } {
-    let path = file_of(source.dir, "package.blood")
+    let path = std.path.join(source.dir, "package.blood")
     let tokens = tokens_of(source.manifest)
-    let missing = Error { message: "$path has no name and version; add name: \"my_package\" and version: \"0.0.0\"" }
+    let missing = Error { message: "$path has no name and version that toetag can read; use plain strings, such as name: \"my_package\" and version: \"0.0.0\"" }
     let block = find_block(tokens, "Package") ?? fail missing
-    let name = plain_string(tokens, block.field("name") ?? fail missing.clone()) ?? fail missing.clone()
-    // The rule of Blood. The name of a tag starts with it, so it must not look like an option of Git.
-    if name.skip_bytes(0, is_name_byte) < name.len() || !name.split(".").all({ part => !part.is_empty() && (part.byte(0) == '_' || std.text.is_ascii_alpha(part.byte(0))) }) {
+    let name = plain_string(tokens, block.field("name") ?? fail missing) ?? fail missing
+    // The name of a tag starts with it, so it must not look like an option of Git. Blood itself
+    // refuses a few more names.
+    if !is_name(name) || !name.split(".").all({ part => !part.is_empty() && (part.byte(0) == '_' || std.text.is_ascii_alpha(part.byte(0))) }) {
         fail Error { message: "$path has the name \"$name\"; use only a-z, A-Z, 0-9, _, - and ., with a letter or _ at the start and after each ." }
     }
-    let deps = if block.field("deps") is .Some(start) { read_deps(tokens, start) } else { [] }
+    let deps = if block.field("deps") is .Some(start) { read_deps(path, tokens, start)? } else { [] }
     let package = Package { dir: source.dir.clone(), name, version: .None, at: 0, deps, files: source.clone() }
     if block.field("version") is .Some(start) {
-        let text = plain_string(tokens, start) ?? fail missing.clone()
+        let text = plain_string(tokens, start) ?? fail missing
         let version = try { semver.Version.parse(text)? } catch {
             e => fail Error { message: "$path has the version \"$text\", which is not valid: $e; use one such as 0.0.1" },
         }
@@ -75,24 +69,21 @@ priv fn parse_package(source: Source) -> Package fails { Error } {
 priv fn parse_members(source: str) -> Vec<str> fails { Error } {
     let tokens = tokens_of(source)
     let start = if find_block(tokens, "Workspace") is .Some(block) { block.field("members") } else { Option<u64>.None }
-    let at = start ?? fail Error { message: "workspace.blood has no members; add members: [\"my_package\"]" }
+    let at = (start ?? fail Error { message: "workspace.blood has no members; add members: [\"my_package\"]" }) + 1
     let members: Vec<str> = []
-    while at + 1 < tokens.len() && tokens[at].text != "]" {
+    while !is_token(tokens, at, "]") {
+        if !is_token(tokens, at, ",") {
+            members.push(plain_string(tokens, at) ?? fail Error { message: "workspace.blood has members that toetag can't read; use a list of plain strings, such as [\"my_package\"]" })
+        }
         at += 1
-        if plain_string(tokens, at) is .Some(member) { members.push(member.clone()) }
     }
     members
 }
 
-/// The first block `name { .. }` that has a field.
+/// The first block `name { .. }`.
 priv fn find_block(tokens: Vec<Token>, name: str) -> Option<Block> {
-    let i: u64 = 0
-    while i < tokens.len() {
-        i += 1
-        if tokens[i - 1].text != name || !is_token(tokens, i, "{") { continue }
-        let block = read_block(tokens, i)
-        if !block.fields.is_empty() { return .Some(block) }
-        i = block.end
+    for i in 0..tokens.len() {
+        if tokens[i].text == name && is_token(tokens, i + 1, "{") { return .Some(read_block(tokens, i + 1)) }
     }
     .None
 }
@@ -121,7 +112,8 @@ priv fn Block.field(block: Block, name: str) -> Option<u64> {
 }
 
 /// The entries of the list `deps` that starts at token `open`, without those from other repos.
-priv fn read_deps(tokens: Vec<Token>, open: u64) -> Vec<Dep> {
+priv fn read_deps(path: str, tokens: Vec<Token>, open: u64) -> Vec<Dep> fails { Error } {
+    let unreadable = Error { message: "$path has a dependency that toetag can't read; use plain strings for name and path" }
     let deps: Vec<Dep> = []
     let at = open
     while at < tokens.len() && tokens[at].text != "]" {
@@ -129,14 +121,16 @@ priv fn read_deps(tokens: Vec<Token>, open: u64) -> Vec<Dep> {
         if !is_token(tokens, at, "Dep") || !is_token(tokens, at + 1, "{") { continue }
         let block = read_block(tokens, at + 1)
         at = block.end - 1
-        let name = plain_string(tokens, block.field("name") ?? continue) ?? continue
         let folder: Option<str> = .None
-        if block.field("source") is .Some(source) {
+        if block.field("source") is .Some(start) {
+            // `.Git` can also be `DepSource.Git`.
+            let source = if is_token(tokens, start, "DepSource") { start + 1 } else { start }
             if is_token(tokens, source + 1, "Blood") || is_token(tokens, source + 1, "Git") { continue }
             if is_token(tokens, source + 1, "Path") && is_token(tokens, source + 2, "{") {
-                folder = plain_string(tokens, read_block(tokens, source + 2).field("path") ?? continue)
+                folder = .Some(plain_string(tokens, read_block(tokens, source + 2).field("path") ?? continue) ?? fail unreadable)
             }
         }
+        let name = plain_string(tokens, block.field("name") ?? continue) ?? fail unreadable
         deps.push(Dep { name, folder })
     }
     deps
@@ -172,7 +166,7 @@ priv fn tokens_of(source: str) -> Vec<Token> {
                     for i in 0..text.len() { tokens.push(Token { text: text[i..i + 1].clone(), at: from + span.start + i }) }
                 },
                 // The inner lines of a `"""` string are no tokens.
-                .StringLit if !text.starts_with("\"") => {},
+                .StringLit if !text.starts_with("\"") && !text.starts_with("r\"") && !text.starts_with("r#") => {},
                 _ => tokens.push(Token { text: text.to_owned(), at: from + span.start }),
             }
         }
@@ -180,6 +174,3 @@ priv fn tokens_of(source: str) -> Vec<Token> {
     }
     tokens
 }
-
-/// `text` with `len` bytes at `at` replaced by `new`.
-priv fn splice(text: str, at: u64, len: u64, new: str) -> str { "${text[..at]}$new${text[at + len..]}" }

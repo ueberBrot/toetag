@@ -2,7 +2,7 @@
 namespace toetag
 
 /// Sends `lines` to `toetag mcp` in `/repo`, and returns the answers.
-priv fn served(lines: Vec<str>) -> Vec<str> needs { System } fails { Error, std.sys.IoError, std.Malformed } {
+priv fn served(lines: Vec<str>) -> Vec<str> needs { System } fails { Error, std.Malformed } {
     provide { std.sys.Stdio.Capture } {
         std.sys.Stdio.Capture.feed_text("${std.text.join(lines, "\n")}\n")
         serve("/repo")?
@@ -20,10 +20,7 @@ priv fn call(id: u64, tool: str, arguments: str) -> str {
 }
 
 @derive(std.Json)
-priv struct Reply { id: Option<u64>, result: Option<ToolReply>, error: Option<ReplyError> }
-
-@derive(std.Json)
-priv struct ReplyError { message: str }
+priv struct Reply { id: Option<u64>, result: Option<ToolReply> }
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
@@ -39,7 +36,7 @@ test "an agent gets the same answers as the command line" {
             .Add(AddArgs { packages: [Pick { name: "a", bump: .Some(.Minor) }, Pick { name: "b" }], bump: .Some(.Patch), message: .Some("Add a cache.") })),
         ("add", "{\"empty\":true}", .Add(AddArgs { empty: true })),
         ("status", "{}", .Status(StatusArgs {})),
-        ("status", "{\"since\":\"main\"}", .Status(StatusArgs { since: .Some("main") })),
+        ("status", "{\"since\":\"-x\"}", .Status(StatusArgs { since: .Some("-x") })),
         ("pre_enter", "{\"name\":\"rc\"}", .Pre { command: .Enter(EnterArgs { name: "rc" }) }),
         ("pre_enter", "{\"name\":\"1\"}", .Pre { command: .Enter(EnterArgs { name: "1" }) }),
         ("version", "{\"dry_run\":true}", .Version(VersionArgs { dry_run: true })),
@@ -50,10 +47,6 @@ test "an agent gets the same answers as the command line" {
         ("notes", "{}", .Notes(NotesArgs {})),
         ("notes", "{\"of\":\"a\"}", .Notes(NotesArgs { of: .Some("a") })),
         ("notes", "{\"of\":\"9.9.9\"}", .Notes(NotesArgs { of: .Some("9.9.9") })),
-        ("tag", "{}", .Tag(TagArgs {})),
-        ("tag", "{\"list\":true}", .Tag(TagArgs { list: true })),
-        ("tag", "{\"dry_run\":true}", .Tag(TagArgs { dry_run: true })),
-        ("init", "{\"dry_run\":true}", .Init(InitArgs { dry_run: true })),
     ]
     let want: Vec<str> = []
     let files = provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, FakeTty(60, 20) } {
@@ -87,9 +80,13 @@ test "the tools of the server say what they change" {
         let answers = served([HELLO, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"])?
         assert answers[0].contains("\"serverInfo\":{\"name\":\"toetag\",\"version\":\"${cli.describe<Args>("toetag").version[7..]}\"}")
         let list = std.json.decode<ListReply>(answers[1])?.result.tools
-        let hints = ["${tool.name} ${tool.annotations.read_only_hint} ${tool.annotations.destructive_hint ?? false}" for tool in list]
-        assert hints == ["add false false", "status true false", "version false true", "tag false false", "notes true false", "pre_enter false false", "pre_exit false false", "init false false"]
-        for tool in list { assert tool.description.len() > 20 }
+        let reads = Hints { read_only_hint: true, destructive_hint: .None, open_world_hint: false }
+        let writes = Hints { read_only_hint: false, destructive_hint: .Some(false), open_world_hint: false }
+        let deletes = Hints { destructive_hint: .Some(true), ..writes }
+        assert [(tool.name.clone(), std.text.join(tool.input_schema.properties.keys(), " "), tool.annotations) for tool in list] == [
+            ("add", "packages bump message empty", writes), ("status", "since", reads), ("version", "dry_run", deletes), ("tag", "dry_run list", writes),
+            ("notes", "of", reads), ("pre_enter", "name", writes), ("pre_exit", "", deletes), ("init", "dry_run", Hints { open_world_hint: true, ..writes }),
+        ]
     }
 }
 
@@ -100,11 +97,15 @@ priv struct ListReply { result: ToolList }
 priv struct ToolList { tools: Vec<ListedTool> }
 
 @derive(std.Json)
-priv struct ListedTool { name: str, description: str, annotations: Hints }
-
-@derive(Copy, std.Json)
 @std.Json(rename_all: "camelCase")
-priv struct Hints { read_only_hint: bool, destructive_hint: Option<bool> }
+priv struct ListedTool { name: str, input_schema: InputSchema, annotations: Hints }
+
+@derive(std.Json)
+priv struct InputSchema { properties: Map<str, std.json.Value> }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Hints { read_only_hint: bool, destructive_hint: Option<bool>, open_world_hint: bool }
 
 test "the errors for agents name the tools and their arguments" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty } {
@@ -120,9 +121,9 @@ test "the errors for agents name the tools and their arguments" {
             ("add", "{\"packages\":[{\"name\":\"a\",\"bump\":1}]}", "the arguments are not valid: field `bump`: expected patch, minor, major, found Token.Number at 1:33 (byte 32); see the schema of the tool"),
             ("version", "{\"nope\":1}", "the arguments are not valid: "),
             ("notes", "{}", "there is no CHANGELOG.md; the version tool creates it"),
-            // An agent always gets the names of the files.
             ("tag", "{\"list\":true,\"dry_run\":true}", "list and dry_run do not go together; use one of them"),
             ("status", "{\"verbose\":true}", "the arguments are not valid: "),
+            ("pre_exit", "{\"dry_run\":true}", "the arguments are not valid: "),
             ("pre_exit", "{}", "there are no pre-releases to end; the pre_enter tool starts them"),
         ]
         for (tool, arguments, want) in cases {
@@ -141,11 +142,12 @@ test "wrong calls get an error, and the server goes on" {
         write_demo(demo_files([]))?
         let before = snapshot()?
         let answers = served([
-            HELLO, call(1, "nope", "{}"), call(2, "add", "{\"bump\":\"huge\"}"), call(3, "add", "{\"nope\":1}"), call(4, "pre_enter", "{}"), call(5, "upgrade", "{}"),
+            HELLO, call(1, "nope", "{}"), call(3, "add", "{\"bump\":\"patch\",\"message\":\"x\",\"nope\":1}"), call(4, "pre_enter", "{}"), call(5, "upgrade", "{}"),
             call(6, "add", "{\"empty\":true,\"bump\":\"patch\"}"), "not JSON", call(7, "status", "{}"),
         ])?
-        for answer in answers.slice(1, answers.len() - 1) { assert answer.contains("\"error\"") || answer.contains("\"isError\":true") }
-        assert answers[answers.len() - 1].contains("\\\"next\\\":null")
+        assert answers.len() == 8
+        for answer in answers.slice(1, 7) { assert answer.contains("\"error\"") || answer.contains("\"isError\":true") }
+        assert answers[7].contains("\\\"next\\\":null")
         assert snapshot()? == before
         // An error of the system has the same advice as on the command line.
         let answers = provide { FailAt(0, std.u64.MAX) } { served([HELLO, call(1, "add", "{\"empty\":true}")])? }

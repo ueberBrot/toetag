@@ -32,11 +32,11 @@ find_system() {
 		;;
 	Linux)
 		case "$(uname -m)" in
-		aarch64 | arm64)
+		aarch64)
 			grep -w asimddp /proc/cpuinfo | grep -qw atomics || die 'toetag needs a processor with ARMv8.2.'
 			say linux-arm64
 			;;
-		x86_64 | amd64)
+		x86_64)
 			grep -qw avx2 /proc/cpuinfo || die 'toetag needs a processor with AVX2.'
 			say linux-x86_64
 			;;
@@ -51,15 +51,13 @@ fetch() {
 	if [ -n "$source" ]; then
 		cp "$source/$1" "$stage/$1"
 	else
-		curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 -o "$stage/$1" "$remote/$1"
+		curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$stage/$1" "$remote/$1"
 	fi
 }
 
 checksum() {
 	if command -v sha256sum >/dev/null; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi | cut -d ' ' -f 1
 }
-
-version_of() { "$1" --version </dev/null 2>/dev/null || true; }
 
 main() {
 	# With it, `cd` could go to another folder.
@@ -75,7 +73,10 @@ main() {
 		*) die "there is no option $1; see sh install.sh --help" ;;
 		esac
 		case $1 in
-		--version) version=${2#v} ;;
+		--version)
+			version=${2#v}
+			[ -n "$version" ] || die "$2 is not a version, such as 1.2.3"
+			;;
 		--bin-dir) folder=$2 ;;
 		--from) source=$2 ;;
 		esac
@@ -86,7 +87,7 @@ main() {
 	folder=${folder:-${HOME:?}/.local/bin}
 	system=$(find_system)
 
-	mkdir -p -- "$folder" 2>/dev/null && [ -w "$folder" ] || die "you can't write to $folder; change its permissions, or run install.sh with another --bin-dir"
+	mkdir -p -- "$folder" && [ -w "$folder" ] || die "you can't write to $folder; change its permissions, or run install.sh with another --bin-dir"
 	folder=$(cd -- "$folder" && pwd)
 	program=$folder/toetag
 	[ ! -L "$program" ] || die "$program is a symbolic link; delete it, or choose another folder with --bin-dir"
@@ -110,15 +111,15 @@ main() {
 	[ "$(checksum "$stage/$archive")" = "$expected" ] || die 'the download does not have the checksum of the release; nothing was installed'
 
 	tar -xzof "$stage/$archive" -C "$stage" toetag || die "$archive has no toetag; nothing was installed"
-	new=$(version_of "$stage/toetag")
+	new=$("$stage/toetag" --version </dev/null) || new=
 	case $new in
 	'toetag '*) ;;
 	*) die 'the program does not start here; it needs macOS 15, or Linux with glibc 2.34; nothing was installed' ;;
 	esac
 	[ -z "$version" ] || [ "$new" = "toetag $version" ] || die "the release $version has another version inside: $new; nothing was installed"
 
-	old=$(version_of "$program")
-	if [ -f "$program" ] && [ "$(checksum "$stage/toetag")" = "$(checksum "$program")" ]; then
+	old=$("$program" --version </dev/null 2>/dev/null) || old=
+	if [ -x "$program" ] && [ "$(checksum "$stage/toetag")" = "$(checksum "$program")" ]; then
 		say "$new is already installed in $folder"
 	else
 		mv -f "$stage/toetag" "$program"

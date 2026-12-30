@@ -4,8 +4,6 @@ namespace toetag
 /// Text that a stranger could put into a change file.
 const HOSTILE: str = "Fix \u{1b}[31ma.\n##[error]x\n::error::y\n\u{202e}\"q\" \\ 🎉"
 
-priv fn hostile_files() -> Files { demo_files([("a.md", "---\ndemo: patch\n---\n$HOSTILE\n")]) }
-
 /// What a run of the program writes, and how it ends.
 priv struct Seen { code: u8, out: str, err: str }
 
@@ -53,21 +51,26 @@ test "the JSON of each command has a stable form" {
         for command in [Command.Mcp, .Upgrade] {
             assert json(command)? == "1 {\"error\":{\"message\":\"this command has no JSON; run it without --json\"}}"
         }
+        assert json(.Add(AddArgs { empty: true }))? == "0 {\"file\":\".toetag/amber-acorn-arrives.md\",\"packages\":[],\"text\":\"\"}"
         // An error of the system has the same form.
-        std.sys.write_text("/repo/.git/x", "")?
-        std.sys.Fs.remove_tree("/repo")?
-        assert json(.Status(StatusArgs {}))?.starts_with("1 {\"error\":{\"message\":\"")
+        let denied = provide { FailAt(0, std.u64.MAX) } { json(.Add(AddArgs { empty: true }))? }
+        assert denied == "1 {\"error\":{\"message\":\"test: Permission denied; change the permissions, then run the command again\"}}"
     }
 }
 
-test "the JSON of tags has a stable form" {
-    let state = TagsState { dry_run: false, tags: [
-        TagState { name: "a-v1.0.0", state: .Exists, commit: .Some("abc") }, TagState { name: "b-v1.0.0", state: .Missing, commit: .None }, TagState { name: "c-v1.0.0", state: .Created, commit: .Some("def") },
-    ] }
-    let want = """
-        {"dry_run":false,"tags":[{"name":"a-v1.0.0","state":"exists","commit":"abc"},{"name":"b-v1.0.0","state":"missing","commit":null},{"name":"c-v1.0.0","state":"created","commit":"def"}]}
-        """
-    assert json_of(.Tags(state.clone())) == want && json_of(.TagNames(state)) == want
+test "the note of a release is in the JSON, and is the hint for people" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, FakeTty(60, 20) } {
+        write_demo(Files {
+            workspace: true, packages: [member("a", "0.0.1", "")], readme: .Some("github:me/repo@v0.0.0 --path pkg/a"),
+            changes: [("x.md", change_file("a: patch", "x"))],
+        })?
+        let note = "it is not clear which install lines are for this repo and have the version before this release; look at README.md"
+        assert json(.Version(VersionArgs { dry_run: true }))?.ends_with(",\"note\":\"$note\"}")
+        assert seen_in(Args { json: false, command: .Version(VersionArgs {}) }, false)?.err == "toetag: $note\n"
+        // Without a new version, there is nothing to tag.
+        std.sys.write_text("/repo/.toetag/x.md", EMPTY)?
+        assert seen_in(Args { json: false, command: .Version(VersionArgs {}) }, false)?.err == "toetag: commit these files\n"
+    }
 }
 
 test "the text for a workspace has a part for each question" {
@@ -108,7 +111,7 @@ test "columns are aligned as people see them" {
             for row in rows { widest = std.num.max(widest, row[i].1.str_width()) }
             if widest > 0 { width += widest + 2 }
         }
-        lines.all({ line => line.str_width() == width + 3 && line.ends_with("  |") })
+        lines.len() == rows.len() && lines.all({ line => line.str_width() == width + 3 && line.ends_with("  |") })
     }
 }
 
@@ -130,7 +133,27 @@ test "without a terminal, add never waits" {
     }
 }
 
-test "colors and marks are only for a terminal" {
+/// Only this one of input, output and error output is a terminal.
+priv layer OneTerminal(terminal: i32): std.sys.Stdio needs { std.sys.Stdio } {
+    fn is_tty(fd: i32) -> bool { fd == terminal }
+    ..
+}
+
+test "input, output and error output are not always all a terminal" {
+    for fd in [0i32, 1, 2] {
+        provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, FakeTty(60, 20), std.sys.Stdio.Capture, OneTerminal(fd) } {
+            write_demo(demo_files([]))?
+            assert run_or_refuse(Args { json: false, command: .Pre { command: .Enter(EnterArgs { name: "rc" }) } }, "/repo") == 0
+            assert run_or_refuse(Args { json: false, command: .Add(AddArgs {}) }, "/repo") == 1
+            let (out, err) = (std.sys.Stdio.Capture.stdout_text()?, std.sys.Stdio.Capture.stderr_text()?)
+            assert out.starts_with(if fd == 1 { "\u{1b}[${GOOD}m✓\u{1b}[0m toetag" } else { "toetag" })
+            assert err.starts_with(if fd == 2 { "\u{1b}[${ACCENT}m→\u{1b}[0m commit" } else { "toetag: commit" })
+            assert err.contains("--bump and --message are missing")
+        }
+    }
+}
+
+test "colors follow --color, and marks are only for a terminal" {
     let cases: Vec<(bool, std.sys.ColorMode, Vec<(str, str)>, bool)> = [
         (true, .Auto, [], true), (false, .Auto, [], false), (true, .Auto, [("NO_COLOR", "1")], false), (true, .Auto, [("NO_COLOR", "")], true),
         (true, .Auto, [("TERM", "dumb")], false), (true, .Auto, [("TERM", "xterm")], true), (true, .Never, [], false), (false, .Never, [], false),
@@ -169,13 +192,14 @@ priv fn is_safe(text: str) -> bool {
 
 test "text from strangers can't control a terminal or a workflow" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, FakeTty(60, 20) } {
-        write_demo(hostile_files())?
         let commands: Vec<Command> = [.Status(StatusArgs {}), .Version(VersionArgs { dry_run: true }), .Notes(NotesArgs { of: .Some("$HOSTILE") }), .Version(VersionArgs {})]
         for command in commands {
             for json in [false, true] {
+                write_demo(demo_files([("a.md", "---\ndemo: patch\n---\n$HOSTILE\n")]))?
                 let seen = seen_in(Args { json, color: .Never, command: command.clone() }, false)?
                 // Only a program reads the JSON, so U+202E, which turns text around, can stay there.
                 assert is_safe(if json { seen.out.replace("\u{202e}", "") } else { seen.out }) && is_safe(seen.err)
+                assert seen.code == (if command is .Notes { 1 } else { 0 })
             }
         }
         let notes = Command.Notes(NotesArgs {})

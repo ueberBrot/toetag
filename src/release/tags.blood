@@ -4,7 +4,7 @@ namespace toetag
 /// The tags of the current versions.
 priv struct Tags {
     names: Vec<str>
-    /// The commit that is checked out.
+    /// The commit that is checked out, or nothing if there is none yet.
     head: str
     /// The output of `git show-ref` for the names.
     refs: Vec<str>
@@ -19,23 +19,55 @@ priv fn find_tags(repo: Repo, plan: Plan) -> Tags needs { Git } fails { Error, s
     if plan.one_tag && packages.any({ package => package.version != packages[0].version }) {
         fail Error { message: "the packages have different versions; run toetag add and toetag version, so that all get the same one" }
     }
+    let tags = read_tags(repo, packages, plan.one_tag)?
+    if tags.head.is_empty() { fail Error { message: "this Git repo has no commit yet; commit the files first" } }
+    if !packages.is_empty() {
+        // `git add --all` leaves out a new file that Git ignores.
+        let root = git_root(repo)?
+        let args: Vec<str> = ["-c", "core.quotePath=false", "check-ignore", "--"]
+        for package in packages { args.push(std.path.relative(root, std.path.join(repo.dir, std.path.join(package.dir, "CHANGELOG.md")))) }
+        let ignored = read_answer(git(root, args)?, "check-ignore")? ?? ""
+        if !ignored.is_empty() {
+            fail Error { message: "Git ignores ${ignored.lines()[0]}, so the release would lose its text; change the rule in .gitignore, then commit the file" }
+        }
+    }
+    tags
+}
+
+/// The tags of the current versions of `packages`.
+priv fn read_tags(repo: Repo, packages: Vec<Package>, one_tag: bool) -> Tags needs { Git } fails { Error, std.sys.IoError } {
     let root = git_root(repo)?
-    // Each line is a commit and a name. A tag has a second line with `^{}` for its commit.
+    // Each line is a commit and a name. An annotated tag has a second line with `^{}` for its commit.
     let args: Vec<str> = ["show-ref", "--head", "--dereference", "--", "HEAD"]
-    for package in packages { for one_tag in [true, false] { args.push("refs/tags/${tag_of(package, one_tag)}") } }
+    for package in packages { for is_shared in [true, false] { args.push("refs/tags/${tag_of(package, is_shared)}") } }
     let refs = (read_answer(git(root, args)?, "show-ref")? ?? "").lines()
-    let head = commit_in(refs, "HEAD") ?? fail Error { message: "this Git repo has no commit yet; commit the files first" }
     let names: Vec<str> = []
     for package in packages {
-        let name = tag_of(package, plan.one_tag)
+        let name = tag_of(package, one_tag)
         // The settings can change after a release. Then its tag has the other form.
-        let other = tag_of(package, !plan.one_tag)
+        let other = tag_of(package, !one_tag)
         let is_other = commit_in(refs, "refs/tags/$name").is_none() && commit_in(refs, "refs/tags/$other") is .Some(at) && has_version(repo, at, package)?
         names.push(if is_other { other } else { name })
     }
     names.sort()
     names.dedup()
-    Tags { names, head, refs }
+    Tags { names, head: commit_in(refs, "HEAD") ?? "", refs }
+}
+
+/// Fails if a next version has a tag already, such as after a revert. It would get no release.
+priv fn check_next(repo: Repo, plan: Plan) needs { Git } fails { Error, std.sys.IoError } {
+    let packages = [Package { version: package.next.clone(), ..package.clone() } for package in plan.packages if package.next.is_some()]
+    if packages.is_empty() || repo.git.is_none() { return }
+    let tags = try { read_tags(repo, packages, plan.one_tag)? } catch {
+        // Without Git, there are no tags.
+        Error { message } if message == NO_GIT => return,
+        _ => ?
+    }
+    for name in tags.names {
+        if tags.commit(name).is_some() {
+            fail Error { message: "the tag $name exists already, so the next version would get no release; if $name was released, take package.blood, CHANGELOG.md and the install lines in README.md from it, or else run git tag --delete $name" }
+        }
+    }
 }
 
 /// Fails if a tag can be missing here only because the clone is not complete.
@@ -53,8 +85,11 @@ priv fn has_section(package: Package) -> bool {
 /// The tag of the current version of `package`.
 priv fn tag_of(package: Package, one_tag: bool) -> str {
     let version = if package.version is .Some(v) { v.to_str() } else { "" }
-    if one_tag { "v$version" } else { "${package.name}-v$version" }
+    "${tag_head(package, one_tag)}$version"
 }
+
+/// The part of a tag in front of the version.
+priv fn tag_head(package: Package, one_tag: bool) -> str { if one_tag { "v" } else { "${package.name}-v" } }
 
 /// The tags of the current versions, as they are.
 priv fn list_tags(repo: Repo, plan: Plan) -> TagsState needs { Git } fails { Error, std.sys.IoError } {
@@ -63,10 +98,13 @@ priv fn list_tags(repo: Repo, plan: Plan) -> TagsState needs { Git } fails { Err
 }
 
 priv fn tag_states(tags: Tags) -> Vec<TagState> {
-    [TagState { name: name.clone(), state: if tags.commit(name).is_some() { .Exists } else { .Missing }, commit: tags.commit(name) } for name in tags.names]
+    tags.names.map({ name =>
+        let commit = tags.commit(name)
+        TagState { name: name.clone(), state: if commit.is_some() { .Exists } else { .Missing }, commit }
+    })
 }
 
-/// Creates the missing tags of the current versions. A dry run has the same errors.
+/// Creates the missing tags of the current versions. A dry run does the same checks.
 priv fn create_tags(repo: Repo, plan: Plan, dry_run: bool) -> TagsState needs { Git } fails { Error, std.sys.IoError } {
     let root = git_root(repo)?
     if plan.packages.any({ package => package.next.is_some() }) {
@@ -92,11 +130,14 @@ priv fn create_tags(repo: Repo, plan: Plan, dry_run: bool) -> TagsState needs { 
         if states[i].state == .Exists { continue }
         let name = states[i].name.clone()
         try { git_text(root, ["tag", "--annotate", "--message", name.clone(), name.clone(), tags.head.clone()])? } catch {
-            e => {
+            Error { message } => {
                 // All or none, so that the next run does not put the others on a later commit.
-                for other in created { git(root, ["tag", "--delete", other.clone()])? }
-                fail e
+                let args: Vec<str> = ["tag", "--delete"]
+                args.append_cloned(created)
+                if created.is_empty() || git(root, args)?.status == .Code(0) { fail Error { message } }
+                fail Error { message: "$message; also run git tag --delete ${std.text.join(created, " ")}, because toetag could not delete these new tags" }
             },
+            _ => ?
         }
         states[i].state = .Created
         states[i].commit = .Some(tags.head.clone())
@@ -109,9 +150,9 @@ priv fn create_tags(repo: Repo, plan: Plan, dry_run: bool) -> TagsState needs { 
 priv fn has_version(repo: Repo, at: str, package: Package) -> bool needs { Git } fails { Error, std.sys.IoError } {
     let root = git_root(repo)?
     for path in [git_path(repo, package.dir, "package.blood")?, "package.blood"] {
-        let old = git(root, ["cat-file", "blob", "$at:$path"])?
-        if old.status != .Code(0) { continue }
-        let before = try { parse_package(Source { manifest: old.stdout })? } catch { Error { .. } => continue }
+        let blob = read_answer(git(root, ["rev-parse", "--verify", "--quiet", "$at:$path"])?, "rev-parse")? ?? continue
+        let old = git_text(root, ["cat-file", "blob", blob.trim()])?
+        let before = try { parse_package(Source { manifest: old })? } catch { Error { .. } => continue }
         if before.name == package.name && before.version == package.version { return true }
     }
     false

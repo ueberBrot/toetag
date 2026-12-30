@@ -3,8 +3,8 @@ namespace toetag
 
 priv bundle System = { std.sys.Env, std.sys.Fs, std.sys.Process }
 
-/// Runs `command` for the package or workspace of the folder `start`. An agent gave the options as
-/// JSON, so the errors name them in that way.
+/// Runs `command` for the package or workspace of the folder `start`. With `by_agent`, the
+/// options came as JSON, so the errors name them in that way.
 priv fn answer(command: Command, start: str, by_agent: bool = false) -> Answer needs { System } fails { Error, std.sys.IoError } {
     let repo = find_repo(start)?
     // Two of them at the same time could each undo half of the other one.
@@ -12,9 +12,8 @@ priv fn answer(command: Command, start: str, by_agent: bool = false) -> Answer n
         let folder = std.sys.Fs.open(std.path.join(repo.dir, ".toetag"), .Read)?
         defer std.sys.Fs.close_quiet(move folder)
         // Some network disks have no locks. There, it goes on without one.
-        let _ = try { std.sys.Fs.lock(folder, .ExclusiveNonBlocking)?; true } catch {
-            std.sys.IoError { kind: .WouldBlock, .. } => fail Error { message: "another toetag changes this repo right now; wait until it is done, then try again" },
-            std.sys.IoError { .. } => false,
+        if (try std.sys.Fs.lock(folder, .ExclusiveNonBlocking)) is .Err(std.sys.IoError { kind: .WouldBlock, .. }) {
+            fail Error { message: "another toetag changes this repo right now; wait until it is done, then try again" }
         }
         return answer_in(repo, command, start, by_agent)?
     }
@@ -25,12 +24,16 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
     match command {
         .Add(args) => .Added(add(repo, start, args, by_agent)?),
         .Status(args) => {
-            let plan = plan(read_files(repo)?)?
+            let plan = plan_of(repo, read_files(repo)?)?
             if args.since is .Some(name) { check_since(repo, plan.packages, name)? }
             .Status { state: StatusState { packages: package_states(plan), changes: [change_state(change) for change in plan.changes] }, has_files: args.verbose }
         },
         .Version(args) => {
-            let plan = plan(read_files(repo)?)?
+            let files = read_files(repo)?
+            files.origin = origin_of(repo)
+            let plan = plan(files)?
+            check_sizes(plan.edits)?
+            check_next(repo, plan)?
             if !args.dry_run { apply(repo, plan.edits)? }
             let files = [FileState {
                 path: edit.path.clone(),
@@ -41,7 +44,7 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
         .Tag(args) => {
             // The command line refuses this itself, but not `toetag mcp`.
             if args.list && args.dry_run { fail Error { message: "list and dry_run do not go together; use one of them" } }
-            let plan = plan(read_files(repo)?)?
+            let plan = plan_of(repo, read_files(repo)?)?
             if args.list { .TagNames(list_tags(repo, plan)?) } else { .Tags(create_tags(repo, plan, args.dry_run)?) }
         },
         .Notes(args) => notes(repo, args.of)?,
@@ -51,6 +54,15 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
         .Mcp | .Upgrade => fail Error { message: "this command has no answer; run it in a terminal" },
     }
 }
+
+/// Plans a release that will not happen now. Without the name of the repo, an install line of a fork
+/// can look wrong. Starting Git takes time, so only an error asks for the name.
+priv fn plan_of(repo: Repo, files: Files) -> Plan needs { System } fails { Error } {
+    try { plan(files)? } catch { Error { .. } => plan(Files { origin: origin_of(repo), ..files.clone() })? }
+}
+
+/// The name of the repo on GitHub. `toetag version` works without Git too.
+priv fn origin_of(repo: Repo) -> Option<str> needs { System } { (try github_repo(repo.git.clone() ?? return .None)).ok() ?? .None }
 
 priv fn add(repo: Repo, start: str, args: AddArgs, by_agent: bool) -> ChangeState needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     // The command line refuses this itself, but not `toetag mcp`.
@@ -65,7 +77,7 @@ priv fn add(repo: Repo, start: str, args: AddArgs, by_agent: bool) -> ChangeStat
         if args.message.is_none() { missing.push(if by_agent { "message" } else { "--message" }) }
     }
     if !missing.is_empty() {
-        let name = packages[releasable(packages)[0]].name
+        let name = packages[with_version(packages)[0]].name
         let example = if by_agent {
             "call the add tool with {${if repo.workspace { "\"packages\":[{\"name\":\"$name\",\"bump\":\"patch\"}]" } else { "\"bump\":\"patch\"" }},\"message\":\"What changed.\"}"
         } else { "run toetag add ${if repo.workspace { "--package $name:patch" } else { "--bump patch" }} --message \"What changed.\"" }
@@ -83,20 +95,20 @@ priv fn add(repo: Repo, start: str, args: AddArgs, by_agent: bool) -> ChangeStat
 /// none of that says which one.
 priv fn given_picks(packages: Vec<Package>, repo: Repo, start: str, args: AddArgs) -> Vec<Pick> needs { std.sys.Fs } fails { std.sys.IoError } {
     if !args.packages.is_empty() { return [Pick { name: pick.name.clone(), bump: if pick.bump.is_some() { pick.bump } else { args.bump } } for pick in args.packages] }
-    let all = releasable(packages)
+    let all = with_version(packages)
     let dir = "${std.path.relative(repo.dir, std.sys.Fs.resolve(start)?)}/"
-    // The inner one of two packages is the later one.
-    let inside = [i for i in all if !packages[i].dir.is_empty() && dir.starts_with("${packages[i].dir}/")]
+    // The inner one of two packages is the later one, and it can be one without a version.
+    let inside = [i for i in 0..packages.len() if packages[i].dir.is_empty() || dir.starts_with("${packages[i].dir}/")]
     let only = if all.len() == 1 { all } else { inside }
-    if only.is_empty() { [] } else { [Pick { name: packages[only[only.len() - 1]].name.clone(), bump: args.bump }] }
+    if only.is_empty() || packages[only[only.len() - 1]].version.is_none() { [] } else { [Pick { name: packages[only[only.len() - 1]].name.clone(), bump: args.bump }] }
 }
 
-/// The packages that can have a release.
-priv fn releasable(packages: Vec<Package>) -> Vec<u64> { [i for i in 0..packages.len() if packages[i].version.is_some()] }
+/// The packages that have a version, also the ignored ones.
+priv fn with_version(packages: Vec<Package>) -> Vec<u64> { [i for i in 0..packages.len() if packages[i].version.is_some()] }
 
 /// Fails if one change can't be for all these packages.
 priv fn check_picks(packages: Vec<Package>, picks: Vec<Pick>) fails { Error } {
-    let known = std.text.join([packages[i].name.clone() for i in releasable(packages)], ", ")
+    let known = std.text.join([packages[i].name.clone() for i in with_version(packages)], ", ")
     let seen: Vec<u64> = []
     for pick in picks {
         let i = index_of(packages, pick.name) ?? fail Error { message: "there is no package \"${pick.name}\"; use one of $known" }
@@ -109,15 +121,13 @@ priv fn check_picks(packages: Vec<Package>, picks: Vec<Pick>) fails { Error } {
     }
 }
 
-priv fn enter_pre(repo: Repo, name: str) -> PreState needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+priv fn enter_pre(repo: Repo, name: str) -> PreState needs { System } fails { Error, std.sys.IoError } {
     let files = read_files(repo)?
-    let pre: Pre = if files.pre is .Some(source) { read_json(PRE, source)? } else { Pre { tag: "" } }
-    pre.tag = name.clone()
-    pre.exit = false
-    files.pre = .Some(render_pre(pre))
+    let used = if files.pre is .Some(source) { read_json<Pre>(PRE, source)?.used } else { [] }
+    files.pre = .Some(render_pre(Pre { tag: name.clone(), used }))
     // Fails if the name is not valid, or if it is lower than the one of a version now.
-    for package in plan(files)?.packages {
-        let version = package.version.clone() ?? continue
+    for package in plan_of(repo, files)?.packages {
+        let version = package.version ?? continue
         if is_prerelease(package) && next_version(version, .Patch, .Some(name.clone()))? <= version {
             fail Error { message: "${package.name} has $version, and versions with $name would be lower; choose a name that comes later in the alphabet" }
         }
@@ -147,11 +157,12 @@ priv fn notes(repo: Repo, of: Option<str>) -> Answer needs { std.sys.Fs } fails 
     }
     let notes: Vec<Note> = []
     for package in packages {
-        let current = package.version.clone() ?? continue
+        let current = package.version ?? continue
         let wanted = of.clone() ?? current.to_str()
-        let is_named = wanted == package.name || wanted.starts_with("${package.name}-v")
+        let head = tag_head(package, false)
+        let is_named = wanted == package.name || wanted.starts_with(head)
         let version = if wanted == package.name { current.to_str() } else {
-            wanted.strip_prefix("${package.name}-v") ?? wanted.strip_prefix("v") ?? wanted
+            wanted.strip_prefix(head) ?? wanted.strip_prefix("v") ?? wanted
         }
         if package.ignored && !is_named { continue }
         let text = section_text(package.files.changelog ?? "", version) ?? continue
@@ -159,6 +170,6 @@ priv fn notes(repo: Repo, of: Option<str>) -> Answer needs { std.sys.Fs } fails 
         if is_named || !repo.workspace { return .Notes { state: NotesState { notes: [note] }, has_names: false } }
         notes.push(note)
     }
-    if notes.is_empty() { fail Error { message: "CHANGELOG.md has no section for \"${of ?? "the current version"}\"; use a version that it has, such as 0.0.1" } }
+    if notes.is_empty() { fail Error { message: "CHANGELOG.md has no section for ${if of is .Some(name) { "\"$name\"" } else { "the current version" }}; use a version that it has" } }
     .Notes { state: NotesState { notes }, has_names: true }
 }

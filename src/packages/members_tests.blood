@@ -11,14 +11,14 @@ test "the members of a workspace are the folders that blood takes" {
         for (members, want) in [
             ("\"a\"", "a"), ("\"lib/*\"", "lib/b"), ("\"lib/**\"", "lib/b lib/b/in lib/c/deep/d"), ("\"lib/b/**\"", "lib/b/in"),
             ("\"*\"", "a"), ("\"**\"", "a lib/b lib/b/in lib/c/deep/d"), ("\"./a/\", \"a\", \"lib/b\"", "a lib/b"), ("\".\", \"a\"", " a"),
-            ("\"./lib/*\"", "lib/b"),
+            ("\"./lib/*\"", "lib/b"), ("\"\"", ""),
         ] {
             assert std.text.join(find_members("/w", "Workspace { members: [$members] }")?, " ") == want
         }
-        for member in ["x", "lib/empty", "lib/c", "../w/a", "a/../a", "lib//b", "/w/a", "link", "li*", "*/b", "lib/**/d", "package.blood"] {
+        for member in ["x", "lib/empty", "lib/c", "../w/a", "a/../a", "lib//b", "/w/a", "link", "li*", "*/b", "lib/**/d", "package.blood", "/"] {
             assert members_error(member) == "workspace.blood has the member \"$member\", but there is no such package; create it, or delete the member"
         }
-        for none in ["lib/empty/*", "lib/c/*"] { assert members_error(none) == "workspace.blood has no members; add members: [\"my_package\"]" }
+        for none in ["lib/empty/*", "lib/c/*"] { assert members_error(none) == "the members of workspace.blood match no package; create one, or correct members" }
     }
 }
 

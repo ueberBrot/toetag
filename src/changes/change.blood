@@ -13,8 +13,8 @@ impl Show for Bump {
 }
 
 /// One file in `.toetag/`.
-@derive(Eq, Show)
-pub struct Change {
+@derive(Eq)
+priv struct Change {
     file: str
     /// Each package that changes, and how far. Empty if the change needs no release.
     bumps: Vec<(str, Bump)>

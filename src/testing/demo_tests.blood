@@ -34,6 +34,9 @@ priv fn three_packages() -> Files {
     files
 }
 
+/// The text of `pre.json` after `toetag pre exit`.
+priv fn ended(pre: str) -> str fails { Error } { render_pre(Pre { exit: true, ..read_json(PRE, pre)? }) }
+
 const PATCH: str = "---\n\"demo\": patch\n---\n\nFix a.\n"
 const MINOR: str = "---\n\"demo\": minor\n---\n\nAdd b.\n"
 const EMPTY: str = "---\n---\n"
@@ -45,9 +48,9 @@ priv fn write_demo(files: Files) needs { std.sys.Fs } fails { std.sys.IoError } 
     if files.workspace { std.sys.write_text("/repo/workspace.blood", "Workspace { members: [\"**\"] }")? }
     for package in files.packages {
         std.sys.Fs.make_dir_all(std.path.join("/repo", package.dir))?
-        std.sys.write_text("/repo/${file_of(package.dir, "package.blood")}", package.manifest)?
+        std.sys.write_text("/repo/${std.path.join(package.dir, "package.blood")}", package.manifest)?
         for (name, text) in [("README.md", package.readme.clone()), ("CHANGELOG.md", package.changelog.clone())] {
-            if text is .Some(content) { std.sys.write_text("/repo/${file_of(package.dir, name)}", content)? }
+            if text is .Some(content) { std.sys.write_text("/repo/${std.path.join(package.dir, name)}", content)? }
         }
     }
     for (path, text) in [("README.md", files.readme.clone()), (SETTINGS, files.settings.clone()), (PRE, files.pre.clone())] {
@@ -56,18 +59,9 @@ priv fn write_demo(files: Files) needs { std.sys.Fs } fails { std.sys.IoError } 
     for (name, text) in files.changes { std.sys.write_text("/repo/.toetag/$name", text)? }
 }
 
-/// Every file in `/repo` with its content, sorted.
+/// Every file in `/repo` with its content.
 priv fn snapshot() -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let all: Vec<(str, str)> = []
-    for dir in ["/repo", "/repo/.toetag", "/repo/pkg/a", "/repo/pkg/b"] {
-        if !std.sys.Fs.exists(dir)? { continue }
-        for entry in std.sys.Fs.list(dir)? {
-            let path = "$dir/${entry.name}"
-            if entry.kind == .File { all.push((path.clone(), std.sys.Fs.read_text(path)?)) }
-        }
-    }
-    all.sort()
-    all
+    [(entry.path.clone(), std.sys.Fs.read_text(entry.path)?) for entry in std.fs_ops.walk_dir("/repo")? if !entry.is_dir]
 }
 
 priv fn command(command: Command) -> str needs { System } {
@@ -85,14 +79,18 @@ priv fn said(command: Command) -> str needs { System } {
     }
 }
 
-/// The packages and versions of a plan, one in each line.
-priv fn versions_text(plan: Plan) -> str { std.text.join([package_line(package, Look {}) for package in package_states(plan)], "\n") }
-
 priv fn plan_error(files: Files) -> str { try { plan(files)?; "no error" } catch { e => e.message } }
 
-/// A terminal with this size. Everything else is up to the test.
+/// A terminal with this size. The code under test must end its raw mode.
 priv layer FakeTty(cols: u16, rows: u16): std.sys.Tty {
+    let is_raw: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    defer check_restored(is_raw)
     fn winsize(_fd: std.os.Fd) -> std.sys.Winsize fails { std.sys.IoError } { std.sys.Winsize { rows, cols, x_pixels: 0, y_pixels: 0 } }
-    fn raw_mode(_fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } { std.sys.TtyMode { words: [0; 9] } }
-    fn restore(_fd: std.os.Fd, _mode: std.sys.TtyMode) fails { std.sys.IoError } {}
+    fn raw_mode(_fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } {
+        is_raw.store(true, .SeqCst)
+        std.sys.TtyMode { words: [0; 9] }
+    }
+    fn restore(_fd: std.os.Fd, _mode: std.sys.TtyMode) fails { std.sys.IoError } { is_raw.store(false, .SeqCst) }
 }
+
+priv fn check_restored(is_raw: std.sync.Atomic<bool>) { assert !is_raw.load(.SeqCst) }

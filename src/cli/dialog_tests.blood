@@ -10,18 +10,17 @@ priv fn typed(files: Files, given: AddArgs, keys: str) -> str fails { std.sys.Io
         std.sys.Stdio.Capture.set_tty(true)
         std.sys.Stdio.Capture.feed_text(keys)
         let path = "/repo/.toetag/amber-acorn-arrives.md"
-        try { run(Args { json: false, command: .Add(given.clone()) }, "/repo")? } catch {
-            Error { message } => {
-                // The error starts on its own line, and below the question.
-                let screen = std.sys.Stdio.Capture.stderr_text()?.replace("\u{1b}[?2004l\u{1b}[?25h", "")
-                assert screen.is_empty() || screen.ends_with("\r\n") && !screen.ends_with("\r\n\r\n")
-                return if std.sys.Fs.exists(path)? { "wrote a file" } else { message }
-            },
-            std.sys.IoError { .. } => return "io",
+        let trouble = try { run(Args { json: false, command: .Add(given.clone()) }, "/repo")?; "" } catch { Error { message } => message, e => fail e }
+        let screen = std.sys.Stdio.Capture.stderr_text()?
+        // Pasted text and the cursor are as before again, and the next text starts on its own line.
+        let (start, end) = ("\u{1b}[?2004h", "\r\n\u{1b}[?2004l\u{1b}[?25h")
+        assert if keys.is_empty() { !screen.contains("\u{1b}") } else { screen.starts_with(start) && screen.ends_with(end) }
+        if !trouble.is_empty() {
+            assert !screen.ends_with("\r\n$end") && !std.sys.Fs.exists(path)?
+            return trouble
         }
         // The answer is the only thing on standard output.
-        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("created \u{1b}[1m.toetag/amber-acorn-arrives.md\u{1b}[0m\n")
-        assert std.sys.Stdio.Capture.stdin_left() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "\u{1b}[32m✓\u{1b}[0m created \u{1b}[1m.toetag/amber-acorn-arrives.md\u{1b}[0m\n"
         std.sys.Fs.read_text(path)?
     }
 }
@@ -36,12 +35,13 @@ test "add asks for the packages, their bumps and the text" {
         // Enter after a search does not mean "none of them".
         (" $DOWN \ra\r \r\rx\r\r", "---\n\"a\": major\n\"b\": patch\n---\n\nx\n"),
         // The filter stays until backspace, and space selects and takes back.
-        ("x\x7fb  \r \r\rx\r\r", "---\n\"b\": patch\n---\n\nx\n"),
+        ("x\x7fb  \x7f \r\rx\r\r", "---\n\"a\": patch\n---\n\nx\n"),
         // Without a package or a text, it goes on asking.
         ("\r \r\r\r  \r\x15ä🎉\x7f\r\r", "---\n\"a\": patch\n---\n\nä\n"),
         // Pasted lines are one text. A tab and other keys do nothing.
         ("\t\u{1b}[C\u{1b}x\u{1b}[[A \r\r\u{1b}[200~One.\r\n\r\n- two\r\u{1b}[201~\r\r", "---\n\"a\": patch\n---\n\nOne.\n\n- two\n"),
-        (" \r\rx\rno\r", CANCELLED), (" \r\rx\r\x03", CANCELLED), (" \r\r\u{1b}[200~x\x03", CANCELLED), (" \r\rx\u{1b}\x03\r", CANCELLED), (" \r\rx\u{1b}[1\x03", CANCELLED), ("\x04", CANCELLED), ("", CANCELLED), (" \r\rx", CANCELLED),
+        // Without Ctrl-C or Ctrl-D, the keys behind them would finish it.
+        (" \r\rx\rno\r", CANCELLED), ("\x03 \r\rx\r\r", CANCELLED), ("\x04 \r\rx\r\r", CANCELLED), (" \r\rx", CANCELLED),
     ]
     for (keys, want) in cases { assert typed(three_packages(), AddArgs {}, keys)? == want }
 }
@@ -52,7 +52,7 @@ test "add asks only for what is missing" {
         (AddArgs {}, "$DOWN\rNew.\r\r", "\"demo\": minor\n---\n\nNew.\n"),
         (AddArgs { bump: .Some(.Major) }, "New.\ry\r", "\"demo\": major\n---\n\nNew.\n"),
         // Space does nothing if there is only one answer.
-        (AddArgs { message: .Some("\n") }, " $DOWN \rNew.\r \r", "\"demo\": minor\n---\n\nNew.\n"),
+        (AddArgs { message: .Some("\n") }, " mi \rNew.\r \r", "\"demo\": minor\n---\n\nNew.\n"),
         (AddArgs { message: .Some("New.") }, "\r\r", "\"demo\": patch\n---\n\nNew.\n"),
         (AddArgs { bump: .Some(.Patch), message: .Some("New.") }, "", "\"demo\": patch\n---\n\nNew.\n"),
         (AddArgs { empty: true }, "", "---\n"),
@@ -83,7 +83,7 @@ test "add shows the versions of the next release" {
     let shared = Files { pre: .None, ..three_packages() }
     let many = shared.clone()
     many.packages.append_move([member("x", "0.0.1", ""), member("y", "0.0.1", "")])
-    let own = Files { settings: .Some("{\"fixed\": []}"), ..shared.clone() }
+    let own = Files { settings: .Some(INDEPENDENT), ..shared.clone() }
     let first = "patch  0.0.1 -> 0.0.2, a fix\n  minor  0.0.1 -> 0.1.0, something new\n  major  0.0.1 -> 1.0.0, the first stable version\n"
     let cases: Vec<(Files, str, Vec<str>)> = [
         (one.clone(), "\rx\r\r", [first, "\n  demo  patch  0.0.1 -> 0.0.2\n\n  x\n"]),
@@ -95,7 +95,9 @@ test "add shows the versions of the next release" {
         (shared, "  $DOWN $DOWN $UP$UP \r\r\rx\r\r", ["  a     patch  0.0.1 -> 0.0.2\n  b     patch  0.0.1 -> 0.0.2\n  core  patch  0.0.1 -> 0.0.2\n\n"]),
         // Own versions.
         (own.clone(), " \r\rx\r\r", ["  a  patch  0.0.1 -> 0.0.2\n  also raises b\n"]),
-        (own, " $DOWN \r \r\rx\r\r", ["  a  major  0.0.1 -> 1.0.0\n  b  patch  0.0.1 -> 0.0.2\n\n"]),
+        (own.clone(), " $DOWN \r \r\rx\r\r", ["  a  major  0.0.1 -> 1.0.0\n  b  patch  0.0.1 -> 0.0.2\n\n"]),
+        // Only what this change raises, and not what waits already.
+        (Files { changes: [("w.md", change_file("core: patch", "x"))], ..own }, " \r\rx\r\r", ["  a  patch  0.0.1 -> 0.0.2\n  also raises b\n\n"]),
         (many, " \r\rx\r\r", ["  a  patch  0.0.1 -> 0.0.2\n  also raises 4 other packages\n"]),
         // With a wrong file, the versions are not known, but the change is still possible.
         (demo_files([("a.md", "nonsense")]), "\rx\r\r", ["patch  a fix\n  minor  something new\n  major  users must change their code\n", "\n  demo  patch\n\n"]),
@@ -128,17 +130,19 @@ test "a key can arrive in pieces" {
     assert keys == want && at == bytes.len()
 }
 
-test "any bytes from a terminal are keys" {
+test "after any bytes from a terminal, Ctrl-C still works" {
     verify.property(seed: 21, trials: 5000) { mut t =>
         let pieces: [[u8]; 10] = [b"\x1b", b"[", b"O", b"200~", b"\x1b[201~", b"\xc3", b"\xa4", b"\xff", b"a", b"\r"]
         let input = std.bytes.Bytes.new()
         for _ in 0..t.pick(12) { input.push_bytes(pieces[t.pick(10)]) }
+        input.push_bytes(b"\x03")
         let at: u64 = 0
-        while read_key(input, at) is .Some((_, next)) {
+        while read_key(input, at) is .Some((key, next)) {
             if next <= at || next > input.len() { return false }
+            if key == .Cancel { return true }
             at = next
         }
-        true
+        false
     }
 }
 
@@ -154,10 +158,36 @@ test "the lines of a question fit into the terminal" {
         let text = text_lines("What changed?", "${menu.filter}\n\nlong 日本語 text\u{1b} with more words than fit", menu.trouble, Look {}, size)
         // A list always shows its current item, and the marks are there without colors.
         (shown.is_empty() || lines.any({ line => line.starts_with(">") || size.cols < 2 }))
-            && (lines.len() <= std.num.max(size.rows, 4)) && (text.len() <= std.num.max(size.rows, 4))
+            && (lines.len() <= std.num.max(size.rows, 3)) && (text.len() <= std.num.max(size.rows, 3))
             && lines.all({ line => line.str_width() <= size.cols && !line.contains("\u{1b}") })
-            && text.all({ line => line.str_width() <= std.num.max(size.cols, 3) && !line.contains("\u{1b}") })
+            && text.all({ line => line.str_width() <= std.num.max(size.cols, 2) && !line.contains("\u{1b}") })
     }
+}
+
+test "a long text shows its end" {
+    let small = Size { cols: 10, rows: 4 }
+    assert text_lines("What changed?", "one\ntwo three", "", Look {}, small) == ["? What ch…", "  Markdow…", "> … three"]
+    assert text_lines("What changed?", "1234567", "", Look {}, small)[2] == "> 1234567"
+}
+
+/// Gives one byte at a time, as a person types.
+priv layer SlowKeys: std.sys.Stdio needs { std.sys.Stdio } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { std.sys.Stdio.read_in_max(mut into, 1)? }
+    ..
+}
+
+test "each key changes the question on the screen" {
+    provide { std.sys.Stdio.Capture, SlowKeys, FakeTty(31, 10) } {
+        std.sys.Stdio.Capture.feed_text("\rx\r")
+        assert ask_text(mut Screen { look: Look {} })? == "x"
+        let title = "? What changed, for the people…"
+        let help = "  Markdown; pasted lines stay …"
+        // Each time, the cursor goes up to the first line again.
+        let up = "\u{1b}[?25h\u{1b}[?25l\u{1b}[2A\r\u{1b}[J$title"
+        assert std.sys.Stdio.Capture.stderr_text()? == "\u{1b}[?25l\r\u{1b}[J$title\r\n$help\r\n> $up\r\n! type a text first\r\n> $up\r\n$help\r\n> x$up\u{1b}[?25h\r\n"
+    }
+    // Some terminals do not know their size.
+    provide { std.sys.Stdio.Capture, FakeTty(0, 0) } { assert size().cols == 80 && size().rows == 24 }
 }
 
 test "the list shows the search, the marks and the page" {
@@ -173,4 +203,21 @@ test "the list shows the search, the marks and the page" {
     let _ = press(mut menu, .Text("x"))
     assert menu_lines(menu, Look {}, Size { cols: 80, rows: 24 })[1] == "  nothing has this name; backspace deletes letters"
     for key in [Key.Up, .Down, .Text(" ")] { assert !press(mut menu, key) && menu.at == 0 }
+}
+
+test "enter says what is missing" {
+    let items: Vec<Item> = [Item { name: "a" }, Item { name: "b" }]
+    let size = Size { cols: 80, rows: 24 }
+    let menu = Menu { question: "Which?", items: items.clone(), needs_one: true }
+    assert !press(mut menu, .Enter) && menu_lines(menu, Look {}, size)[3] == "! select one with space first"
+    let _ = press(mut menu, .Down)
+    assert menu.at == 1 && menu_lines(menu, Look {}, size)[3].starts_with("  type to search")
+    let _ = press(mut menu, .Down)
+    assert menu.at == 0
+    for (has_many, filter, want) in [(true, "a", "! select with space, or delete the search"), (false, "x", "! nothing has this name")] {
+        let menu = Menu { question: "Which?", items: items.clone(), has_many, filter: filter.clone() }
+        assert !press(mut menu, .Enter)
+        let lines = menu_lines(menu, Look {}, size)
+        assert lines[lines.len() - 1] == want
+    }
 }

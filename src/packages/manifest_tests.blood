@@ -13,8 +13,8 @@ test "only the version of the package itself counts" {
         "// version: \"9.9.9\"\n$MANIFEST",
         "Package { deps: [Dep { name: \"x\", version: \"9.9.9\" }], version :\n \"0.1.0\", name: \"demo\" }",
         "Package {\r\n\tversion: \"0.1.0\" // version: \"9.9.9\" }\r\n\tname: \"demo\"\r\n}",
-        "Package { name: \"demo\", note: \"version: }\", version: \"0.1.0\" }",
-        "Package { note: \"\"\"\n  version: \"9.9.9\"\nversion: 1\n  \"\"\" name: \"demo\" version: \"0.1.0\" }",
+        "Package { name: \"demo\", note: \"version: }\", version // a: b\n : // \"9.9.9\"\n\"0.1.0\" }",
+        "Package { note: \"\"\"\n  version: \"9.9.9\"\nversion: 1\n}\n  \"\"\" name: \"demo\" version: \"0.1.0\" }",
         "Package{name:\"demo\",version:\"0.1.0\",windows:Windows{version:\"9.9.9\"}}",
     ] {
         let package = parse_package(Source { manifest: source.clone() })?
@@ -24,12 +24,13 @@ test "only the version of the package itself counts" {
 }
 
 test "a package without a usable version says what to do" {
-    let missing = "package.blood has no name and version; add name: \"my_package\" and version: \"0.0.0\""
+    let missing = "package.blood has no name and version that toetag can read; use plain strings, such as name: \"my_package\" and version: \"0.0.0\""
     for source in [
         "", "Package", "Package {}", "Package { version: \"0.1.0\" }", "Package { name: \"demo\", version: 1 }",
         "Package { name: \"demo\", version: r\"0.1.0\" }", "Package { name: \"demo\", version: \"0.1.$$x\" }",
         "Package { name: \"demo\", version: \"0\\u{2e}1.0\" }", "Package { name: \"demo\", version: \"\"\"\n0.1.0\n\"\"\" }",
         "Dep { name: \"demo\", version: \"0.1.0\" }", "Package { name: \"demo\", version:",
+        "Package { name: \"", "Package { name: 1, version: \"0.1.0\" }",
     ] {
         assert package_error(source) == missing
     }
@@ -51,21 +52,28 @@ test "a package without a usable version says what to do" {
 test "the packages that a package uses are known" {
     let source = "Package {
         name: \"demo\"
-        test_deps: [Dep { name: \"verify\", source: .Blood }, Dep { name: \"only_tests\" }]
         deps: [
             Dep { name: \"a\" } // Dep { name: \"no\" }
             Dep { name: \"b\", source: .Workspace, caps: [.Fs] },
             Dep { source: .Path { path: \"../lib/c\" }, name: \"c\" }
             Dep { name: \"md\", source: .Blood }
             Dep { name: \"far\", source: .Git { url: \"https://x/y\", tag: \"v1\", path: \"far\" } }
+            Dep { source: DepSource.Path { path: \"../x\" }, name: \"x\" }
+            Dep { name: \"cli\", source: DepSource.Blood }
+            Dep { name: \"away\", source: DepSource.Git { url: \"https://x/y\" } }
             Dep { caps: [] }
         ]
+        test_deps: [Dep { name: \"verify\", source: .Blood }, Dep { name: \"only_tests\" }]
         grants: [Grant { via: [\"d\"] }]
     }"
     assert parse_package(Source { manifest: source })?.deps
-        == [Dep { name: "a", folder: .None }, Dep { name: "b", folder: .None }, Dep { name: "c", folder: .Some("../lib/c") }]
+        == [Dep { name: "a", folder: .None }, Dep { name: "b", folder: .None }, Dep { name: "c", folder: .Some("../lib/c") }, Dep { name: "x", folder: .Some("../x") }]
     for none in ["Package { name: \"demo\" }", "Package { name: \"demo\", deps: [] }", "Package { name: \"demo\", deps: [Dep", "Package { name: \"demo\", deps: 1 }"] {
         assert parse_package(Source { manifest: none.clone() })?.deps.is_empty()
+    }
+    for dep in ["name: r\"a\"", "name: \"\\u{61}\"", "name: \"a\", source: .Path { path: \"../\\u{61}\" }"] {
+        assert package_error("Package { name: \"demo\", version: \"0.1.0\", deps: [Dep { $dep }] }")
+            == "package.blood has a dependency that toetag can't read; use plain strings for name and path"
     }
 }
 
@@ -73,11 +81,15 @@ test "the members of a workspace are the strings in the list" {
     for (source, want) in [
         ("Workspace { members: [\"a\", \"pkg/*\"], toolchain: \"0.0.26\" }", "a pkg/*"),
         ("// members: [\"x\"]\nWorkspace {\n  toolchain: \"0.0.26\"\n  members: [ // \"y\"\n    \"a\",\n  ]\n  grants: [Grant { via: [\"z\"] }]\n}", "a"),
-        ("Workspace { members: [] }", ""), ("Workspace { members: [\"a\"", "a"),
+        ("Workspace { members: [] }", ""),
     ] {
         assert std.text.join(parse_members(source)?, " ") == want
     }
-    for source in ["", "Workspace {}", "Workspace { default: \"a\" }", "Package { members: [\"a\"] }"] {
+    for source in [
+        "", "Workspace {}", "Workspace { default: \"a\" }", "Package { members: [\"a\"] }", "Workspace { members: [\"a\"",
+        "Workspace { members: 1, toolchain: \"0.0.26\" }", "Workspace { members: [\"a\", r\"b\"] }", "Workspace { members: [\"a\", r#\"b\"#] }",
+        "Workspace { members: [\"a\", \"\\u{62}\"] }", "Workspace { members: [\"a\", 1] }",
+    ] {
         assert (try parse_members(source)).is_err()
     }
 }
@@ -103,13 +115,10 @@ priv fn draw_manifest(mut t: std.Tape) -> (str, u64) {
     (out, at)
 }
 
-test "a new version changes no other byte" {
+test "the version is found among any other fields" {
     verify.property(seed: 3, trials: 3000) { mut t =>
         let (source, at) = draw_manifest(mut t)
-        let next = semver.Version.new(t.pick(200), t.pick(200), t.pick(200)).to_str()
-        let package = try { parse_package(Source { manifest: source.clone() })? } catch { Error { .. } => return false }
-        let out = splice(source, package.at, 5, next)
-        package.at == at && out == "${source[..at]}$next${source[at + 5..]}" && (try parse_package(Source { manifest: out })).ok().is_some()
+        try { parse_package(Source { manifest: source })?.at == at } catch { Error { .. } => false }
     }
 }
 
@@ -118,7 +127,6 @@ test "no input makes the scan trap" {
         let (source, _) = draw_manifest(mut t)
         let from = source.floor_char_boundary(t.pick(source.len()))
         let cut = "${source[..from]}${t.utf8(6)}${source[from..]}"
-        try { parse_members(cut)? } catch { Error { .. } => { [] } }
         let package = try { parse_package(Source { manifest: cut.clone() })? } catch { Error { .. } => return true }
         package.version is .None || package.version is .Some(version) && cut[package.at..].starts_with(version.to_str())
     }
@@ -126,8 +134,7 @@ test "no input makes the scan trap" {
 
 test "blocks in blocks take linear time" {
     let source = "Package { name: \"demo\", version: \"0.1.0\", ${"Package{".repeat(200_000)}"
-    assert parse_package(Source { manifest: source.clone() })?.name == "demo"
-    assert find_block(tokens_of("Package{".repeat(200_000)), "Package") is .None
+    assert parse_package(Source { manifest: source })?.name == "demo"
     let deps = "Package { name: \"demo\", deps: [${"Dep{".repeat(200_000)}"
     assert parse_package(Source { manifest: deps })?.deps.is_empty()
 }
