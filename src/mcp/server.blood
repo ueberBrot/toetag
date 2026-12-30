@@ -24,7 +24,7 @@ priv fn serve(start: str) needs { System, std.sys.Stdio } fails { Error } {
 priv fn call_tool(call: mcp.Tool.Call, start: str) -> mcp.Tool.Result needs { System } {
     try {
         let json = json_of(answer(command_of(call)?, start, true)?)
-        mcp.Tool.Result { content: [.Text(json.clone())], structured: .Some(mcp.JsonObject.parse(json)?) }
+        mcp.Tool.Result { content: [.Text(json.clone())], structured: .Some(mcp.JsonValue.parse(json)?) }
     } catch {
         std.sys.IoError { kind, path } => mcp.Tool.Result.error("${std.sys.io(kind, path)}${remedy(kind)}"),
         Error { message } => mcp.Tool.Result.error(for_agents(message)),
