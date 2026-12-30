@@ -137,8 +137,11 @@ echo 'POST /repos/me/demo/upload' >"$temp/state.fail"
 run push INPUT_FILES="$temp/dist/*.gz"
 check 'an upload that fails leaves nothing' "$code $(state '.releases | length') $(repo tag)" '1 0 '
 set_state '.releases = [{id: 50, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "github-actions[bot]"}, target_commitish: ("a" * 40)}, {id: 51, draft: true, tag_name: "v0.1.0", assets: [], author: {login: "github-actions[bot]"}, target_commitish: "main"}]'
+repo tag v2024.01 main~1
 run push INPUT_FILES="$temp/dist/one.tar.gz"$'\n\n'"$temp/dist/*.gz"
+repo tag --delete v2024.01 >/dev/null
 check 'the next run creates the release' "$code $out" '0 next=release tags=v0.1.0 '
+if [ "$(state '.releases[1].make_latest')" = false ]; then check 'a strange tag is not a later version' "$(state '.releases[1].make_latest')" ''; fi
 check 'with all files, and without the old draft' "$(state '.releases | map("\(.id) \(.tag_name) \(.name) \(.draft) \(.prerelease) \([.assets[].name] | sort | join("+"))") | join(",")')" \
 	"51 v0.1.0 null true null ,$(state '.releases[1].id') v0.1.0 v0.1.0 false false one.tar.gz+two.tar.gz"
 check 'its text' "$(state '.releases[1].body')" "$(cd "$temp/clone" && "$real" notes)"

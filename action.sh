@@ -142,7 +142,7 @@ create_release() {
 	local tag=$1 options=(--target "$head") draft highest
 	if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then options+=(--verify-tag); fi
 	# GitHub shows the release that came last as the latest one, also if it has a lower version.
-	highest=$({ git tag --list "${tag%v*}v*" | grep -xE "${tag%v*}v[0-9.]+" || true; echo "$tag"; } | sort -V | tail -n 1)
+	highest=$({ git tag --list "${tag%v*}v*" | grep -xE "${tag%v*}v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}" || true; echo "$tag"; } | sort -V | tail -n 1)
 	if [[ $tag =~ v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
 		options+=(--prerelease --latest=false)
 	elif [ "$highest" != "$tag" ]; then
@@ -155,7 +155,7 @@ create_release() {
 	write_notes "$tag" 120000 "$temp/notes.md"
 	# With files, `gh` makes a draft, uploads them, and then makes the release public.
 	github release create "$tag" --title "$tag" --notes-file "$temp/notes.md" "${options[@]}" ${files[@]+"${files[@]}"} ||
-		die "GitHub did not create the release $tag. If files in .github/workflows changed on the default branch since this commit, GitHub refuses it here, but the run for the newest commit can create it. If not, run this one again"
+		die "GitHub did not create the release $tag. If files in .github/workflows changed on the default branch since this commit, GitHub refuses it here, but the run for the newest commit can create it. If changes wait there already, create the release by hand for $head, with its text and files. In all other cases, run this one again"
 	say "created the release $tag"
 }
 
@@ -220,20 +220,20 @@ release() {
 	done
 	tags=${tags# }
 	if [ -z "$tags" ]; then
-		if is_newest; then close_pull_request; fi
 		say 'there is nothing to release'
 		output next nothing
-		return
-	fi
-	if [ "$INPUT_RELEASE" = true ]; then
+	elif [ "$INPUT_RELEASE" = true ]; then
 		find_files "$INPUT_FILES"
 		[[ ${#files[@]} -eq 0 || $tags != *' '* ]] || die "the files can only be for one release, but there are more: $tags"
 		for tag in $tags; do create_release "$tag"; done
 	else
 		say "a release is due: $tags"
 	fi
-	output next release
-	output tags "$tags"
+	if [ -n "$tags" ]; then
+		output next release
+		output tags "$tags"
+	fi
+	if is_newest; then close_pull_request; fi
 }
 
 # The lines of the first text that are not in the second one, with spaces between them.
