@@ -56,7 +56,7 @@ priv fn check_since(repo: Repo, package: Package, since: str)
         let path = fields[2 * i + 1]
         if fields[2 * i].ends_with(" A") && is_new_change(path, folder) { return }
         if !is_in(path, folder) { outside = true }
-        if path != manifest || fields[2 * i].ends_with(" A") { continue }
+        if path != manifest { continue }
         let old = git(root, ["cat-file", "blob", fields[2 * i].split(" ")[2].clone()])?
         if old.status == .Code(0) {
             // The old version can be one that `toetag` does not support.
