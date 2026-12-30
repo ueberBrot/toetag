@@ -25,9 +25,6 @@ priv struct Package {
     next: Option<semver.Version> = .None
 }
 
-/// Whether `toetag version` can give the package a new version.
-priv fn has_releases(package: Package) -> bool { package.version.is_some() && !package.ignored }
-
 /// A use of a package that can be in the same workspace.
 @derive(Eq, Show)
 priv struct Dep { name: str, folder: Option<str> }

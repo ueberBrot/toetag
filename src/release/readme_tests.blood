@@ -47,7 +47,7 @@ test "the readme changes only in the install lines of the package" {
     for text in [
         "", "demo v0.1.0", "github:me/other@v0.1.0", "github:me/my-demo@v0.1.0", "github:me/demo.x@v0.1.0", "github:/demo@v0.1.0", "/demo@v0.1.0",
         "gitlab:me/demo@v0.1.0", "github:me/demo@v<version>", "github:me/demo@v", "github:me/demo@0.1.0", "github:me/x/demo@v0.1.0",
-        "é/demo@v0.1.0",
+        "é/demo@v0.1.0", "github:me/demo", "github:me/demo v0.1.0", "github:me demo@v0.1.0",
     ] {
         assert readme(text) == text
     }
@@ -62,16 +62,25 @@ test "the options of an install line can have any order and form" {
         "github:me/repo@v0.1.0 --path ./lib/a/", "github:me/repo@v0.1.0 --path \"lib/a\"", "Run `blood pkg add github:me/repo@v0.1.0 --path lib/a`.",
         "Run github:me/repo@v0.1.0 --path lib/a.", "blood pkg add github:me/repo@v0.1.0 \\\n  --path lib/a\n", "blood pkg add --path lib/a \\\r\n  github:me/repo@v0.1.0",
         "<code>github:me/repo@v0.1.0 --path lib/a</code>", "blood pkg add github:me/repo@v0.1.0 --path b && blood pkg add github:me/repo@v0.1.0 --path lib/a",
+        "blood pkg add github:me/repo@v0.1.0 --path \\\n  lib/a\n", "github:me/repo@v0.1.0 --path 'lib/a'", "(github:me/repo@v0.1.0 --path lib/a), x",
+        "github:me/repo@v0.1.0 --path lib/a: x", "github:me/repo@v0.1.0 --path lib/a, x", "run: \"blood pkg add github:me/repo@v0.1.0 --path lib/a\"",
     ] {
         assert readme_of_two(line, true) == line.replace("0.1.0", "0.1.1")
     }
     // These options are for other commands.
     assert readme_of_two("Use github:me/repo@v0.1.0 --path b or github:me/repo@v0.1.0", true) == "Use github:me/repo@v0.1.1 --path b or github:me/repo@v0.1.0"
-    for line in ["github:me/repo@v0.1.0\n--path lib/a", "github:me/repo@v0.1.0; x --path lib/a", "x --path lib/a github:me/x@v0.0.1 github:me/repo@v0.1.0", "github:me/repo@v0.1.0 --path", "--path lib/a | github:me/repo@v0.1.0"] {
+    for line in [
+        "github:me/repo@v0.1.0\n--path lib/a", "github:me/repo@v0.1.0; x --path lib/a", "x --path lib/a github:me/x@v0.0.1 github:me/repo@v0.1.0",
+        "github:me/repo@v0.1.0 --path", "--path lib/a | github:me/repo@v0.1.0", "x --path lib/a & github:me/repo@v0.1.0", "github:me/repo@v0.1.0 --path \" x\"",
+    ] {
         assert readme_of_two(line, true) == line
     }
     assert readme("github:me/blood-demo@v0.1.0 --name demo") == "github:me/blood-demo@v0.1.10 --name demo"
     assert readme("github:me/demo@v0.1.0 --name other, github:me/demo@v0.1.0 --path .") == "github:me/demo@v0.1.0 --name other, github:me/demo@v0.1.10 --path ."
+    for option in ["--path \"lib/my app\"", "--path='lib/my app'"] {
+        let texts = update_readmes([("README.md", "github:me/repo@v0.1.0 $option x")], [with_versions("lib/my app", "a", "0.1.0", "0.1.1")], "", true, mut "")?
+        assert texts == ["github:me/repo@v0.1.1 $option x"]
+    }
 }
 
 test "install lines of other repos stay" {
@@ -100,12 +109,12 @@ test "install lines of other repos stay" {
 }
 
 test "one tag is also for packages without a release" {
-    let packages: Vec<Package> = [with_versions("a", "a", "0.1.0", "0.2.0"), with_versions("old", "old", "0.0.5", ""), with_versions("tools", "tools", "", "")]
+    let packages: Vec<Package> = [with_versions("a", "a", "0.1.0", "0.2.0"), with_versions("old", "old", "3.0.0", ""), with_versions("tools", "tools", "", ""), with_versions("new", "new", "0.0.0", "0.2.0")]
     packages[1].ignored = true
     let text = "github:me/repo@v0.1.0 --path ws/a\ngithub:me/repo@v0.1.0 --path ws/old\ngithub:me/repo@v0.1.0 --path ws/tools\n"
     assert update_readmes([("README.md", text.clone())], packages, "ws", true, mut "")? == [text.replace("0.1.0", "0.2.0")]
     // An ignored package has no tag of its own.
-    let named = "github:me/repo@old-v0.0.5\ngithub:me/repo@old-v0.0.4\ngithub:me/repo@a-v0.1.0\n"
+    let named = "github:me/repo@old-v3.0.0\ngithub:me/repo@old-v2.9.9\ngithub:me/repo@a-v0.1.0\n"
     assert update_readmes([("README.md", named.clone())], packages, "ws", false, mut "")? == [named.replace("0.1.0", "0.2.0")]
 }
 

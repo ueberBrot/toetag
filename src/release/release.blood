@@ -121,7 +121,7 @@ priv fn parse_packages(files: Files) -> Vec<Package> fails { Error } {
 
 /// Whether the end of the pre-releases gives the package a stable version.
 priv fn is_prerelease(package: Package) -> bool {
-    has_releases(package) && if package.version is .Some(version) { version.is_prerelease() } else { false }
+    !package.ignored && package.version is .Some(version) && version.is_prerelease()
 }
 
 priv fn index_of(packages: Vec<Package>, name: str) -> Option<u64> {

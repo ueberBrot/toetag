@@ -149,9 +149,10 @@ priv fn notes(repo: Repo, of: Option<str>) -> Answer needs { std.sys.Fs } fails 
     for package in packages {
         let current = package.version.clone() ?? continue
         let wanted = of.clone() ?? current.to_str()
-        let is_named = wanted == package.name || wanted.starts_with("${package.name}-v")
+        let head = tag_head(package, false)
+        let is_named = wanted == package.name || wanted.starts_with(head)
         let version = if wanted == package.name { current.to_str() } else {
-            wanted.strip_prefix("${package.name}-v") ?? wanted.strip_prefix("v") ?? wanted
+            wanted.strip_prefix(head) ?? wanted.strip_prefix("v") ?? wanted
         }
         if package.ignored && !is_named { continue }
         let text = section_text(package.files.changelog ?? "", version) ?? continue

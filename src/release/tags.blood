@@ -53,8 +53,11 @@ priv fn has_section(package: Package) -> bool {
 /// The tag of the current version of `package`.
 priv fn tag_of(package: Package, one_tag: bool) -> str {
     let version = if package.version is .Some(v) { v.to_str() } else { "" }
-    if one_tag { "v$version" } else { "${package.name}-v$version" }
+    "${tag_head(package, one_tag)}$version"
 }
+
+/// The part of a tag in front of the version.
+priv fn tag_head(package: Package, one_tag: bool) -> str { if one_tag { "v" } else { "${package.name}-v" } }
 
 /// The tags of the current versions, as they are.
 priv fn list_tags(repo: Repo, plan: Plan) -> TagsState needs { Git } fails { Error, std.sys.IoError } {
