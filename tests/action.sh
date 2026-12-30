@@ -305,6 +305,17 @@ run push
 check 'the files are as Git has them' "$code $(repo diff --name-status main toetag/release-main | tr '\t\n' '  ')$(repo show toetag/release-main:README.md | tr '\r' R)" \
 	'0 D .toetag/a.md A CHANGELOG.md M README.md M package.blood blood pkg add github:me/demo@v0.0.2'
 
+start one_package
+work sh -c 'echo CHANGELOG.md >.gitignore'
+work change a demo patch x
+run push
+stops 'a changelog that Git ignores stops the release' 'Git ignores CHANGELOG.md'
+work rm .gitignore
+repo tag v0.0.2 main
+run push
+stops 'a version that has a tag already stops it too' 'the tag v0.0.2 exists already'
+check 'both without a request to GitHub' "$(cat "$temp/state.log")" ''
+
 echo '# A long text'
 start one_package
 work change a demo patch "$(head -c 70000 /dev/zero | tr '\0' x)"

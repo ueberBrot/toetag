@@ -33,6 +33,7 @@ priv fn answer_in(repo: Repo, command: Command, start: str, by_agent: bool) -> A
             files.origin = origin_of(repo)
             let plan = plan(files)?
             check_sizes(plan.edits)?
+            check_next(repo, plan)?
             if !args.dry_run { apply(repo, plan.edits)? }
             let files = [FileState {
                 path: edit.path.clone(),

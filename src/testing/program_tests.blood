@@ -112,6 +112,7 @@ test "the built program works in a Git repo" {
         std.sys.Process.run(std.sys.Command { args: ["build", "toetag.main", "-o", program.clone()], ..std.sys.command("blood") })?
         verify_release(new_repo(tmp, program, "release")?)?
         verify_tag(new_repo(tmp, program, "tag")?)?
+        verify_lost(new_repo(tmp, program, "lost")?)?
         verify_since(new_repo(tmp, program, "since")?)?
         verify_folders(new_repo(tmp, program, "folders")?)?
         verify_lock(new_repo(tmp, program, "lock")?)?
@@ -196,6 +197,45 @@ priv fn verify_tag(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.
     assert toetag(s, ["add", "-b", "major", "-m", "x"])?.starts_with("0 ")
     assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 1.0.0\n")
     assert toetag(s, ["notes"])? == "0 ### Major Changes\n\n- x"
+}
+
+/// A release that would lose something.
+priv fn verify_lost(s: Sandbox) needs { World } fails { std.sys.IoError, std.sys.Nonzero } {
+    put(s, ".gitignore", "CHANGELOG.md\n")?
+    commit(s)?
+    assert toetag(s, ["add", "-b", "patch", "-m", "Fix it."])?.starts_with("0 ")
+    assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    let ignored = "1 toetag: Git ignores CHANGELOG.md, so the release would lose its text; change the rule in .gitignore, then commit the file"
+    assert toetag(s, ["tag", "--list"])? == ignored
+    commit(s)?
+    assert toetag(s, ["tag"])? == ignored
+    // The rule does not count for a file that Git has already.
+    git_out(s, ["add", "--force", "CHANGELOG.md"])?
+    commit(s)?
+    assert toetag(s, ["tag"])?.starts_with("0 created the tag v0.0.2\n")
+
+    // After a revert, the next version is the same one again.
+    git_out(s, ["revert", "--no-edit", "HEAD", "HEAD~1"])?
+    assert toetag(s, ["add", "-b", "patch", "-m", "Fix more."])?.starts_with("0 ")
+    commit(s)?
+    let again = "1 toetag: the tag v0.0.2 exists already, so the next version would get no release; if v0.0.2 was released, take package.blood, CHANGELOG.md and the install lines in README.md from it, or else run git tag --delete v0.0.2"
+    assert toetag(s, ["version"])? == again && toetag(s, ["version", "--dry-run"])? == again
+    assert git_out(s, ["status", "--porcelain"])? == "" && toetag(s, ["status"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    let no_git: Vec<str> = [s.program.clone(), "version", "--dry-run"]
+    assert toetag_with(s, "", no_git, ["PATH=/none"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    git_out(s, ["checkout", "--quiet", "v0.0.2", "--", "package.blood", "CHANGELOG.md", "README.md"])?
+    assert toetag(s, ["version", "--dry-run"])?.starts_with("0 demo 0.0.2 -> 0.0.3\n")
+    // A tag of the other form counts too, if it is for this package.
+    git_out(s, ["reset", "--quiet", "--hard"])?
+    git_out(s, ["tag", "demo-v0.0.2", "v0.0.2^{commit}"])?
+    git_out(s, ["tag", "--delete", "v0.0.2"])?
+    assert toetag(s, ["version"])? == again.replace("v0.0.2", "demo-v0.0.2")
+    git_out(s, ["tag", "--force", "demo-v0.0.2", "HEAD"])?
+    assert toetag(s, ["version"])?.starts_with("0 demo 0.0.1 -> 0.0.2\n")
+    // An old line of another repo stops nothing.
+    set_origin(s)?
+    put(s, "README.md", "blood pkg add github:you/demo@v0.0.1\n")?
+    assert toetag(s, ["status"])?.starts_with("0 demo 0.0.2,")
 }
 
 /// Which branches `toetag status --since` accepts.
@@ -339,6 +379,9 @@ priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     assert toetag_in(s, "lä", ["add", "-b", "patch", "-m", "x"])?.starts_with("0 ")
     assert toetag_in(s, "lä", ["version"])?.starts_with("0 demo 0.0.2 -> 0.0.3\n")
     assert toetag_in(s, "lä", ["status", "--since", "HEAD"])?.starts_with("0 demo 0.0.3,")
+    put(s, ".gitignore", "CHANGELOG.md\n")?
+    git_out(s, ["rm", "--quiet", "--cached", "lä/CHANGELOG.md"])?
+    assert toetag_in(s, "lä", ["tag", "--list"])?.starts_with("1 toetag: Git ignores lä/CHANGELOG.md, so ")
     assert !std.sys.Fs.exists("${s.dir}/lä/attacked")?
 }
 

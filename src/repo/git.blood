@@ -3,6 +3,8 @@ namespace toetag
 
 priv bundle Git = { std.sys.Env, std.sys.Process }
 
+const NO_GIT: str = "git is not in PATH; install it first"
+
 /// Runs `git` in the folder `dir`.
 priv fn git(dir: str, args: Vec<str>) -> std.sys.Output needs { Git } fails { Error, std.sys.IoError } {
     // A Git hook gets these, and they can name another repo than the one of `dir`.
@@ -15,7 +17,7 @@ priv fn git(dir: str, args: Vec<str>) -> std.sys.Output needs { Git } fails { Er
     words.push("git")
     words.append_cloned(args)
     try { std.sys.Process.run_status(std.sys.Command { args: words.slice(1, words.len()), cwd: dir.clone(), ..std.sys.command(words[0]) })? } catch {
-        std.sys.IoError { kind: .NotFound, .. } => fail Error { message: "git is not in PATH; install it first" },
+        std.sys.IoError { kind: .NotFound, .. } => fail Error { message: NO_GIT },
         _ => ?
     }
 }
