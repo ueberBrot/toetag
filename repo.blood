@@ -104,7 +104,14 @@ priv fn apply(repo: Repo, edits: Vec<Edit>) needs { std.sys.Fs } fails { Error, 
         }
     } catch {
         e => {
-            let lost = [edit.path.clone() for edit in edits if !restore(repo, edit)]
+            // Backwards, and the changelog only if all other files are back. Until then, it has the
+            // texts of the change files, and the next run finds that the versions disagree.
+            let lost: Vec<str> = []
+            for i in 1..edits.len() + 1 {
+                let edit = edits[edits.len() - i]
+                let keep = edit.path == "CHANGELOG.md" && !lost.is_empty()
+                if keep || !restore(repo, edit) { lost.push(edit.path.clone()) }
+            }
             if lost.is_empty() { fail e }
             fail Error { message: "$e; undoing the changes failed too, so restore these files with git: ${std.text.join(lost, ", ")}" }
         },
@@ -146,8 +153,9 @@ priv fn write_file(repo: Repo, name: str, text: Option<str>) needs { std.sys.Fs 
         return std.sys.Fs.write(path, std.bytes.of_str(content))?
     }
     // Waiting for the disk takes most of the time of a release, so only the changelog does it: after
-    // a power loss, it must have the texts of the change files that are gone.
-    std.sys.AtomicFile.commit_with(move file, if name == "CHANGELOG.md" { .Some(.Stable) } else { .None })?
+    // a power loss, it must have the texts of the change files that are gone. A change file that
+    // comes back must be there before the changelog loses its text.
+    std.sys.AtomicFile.commit_with(move file, if name == "CHANGELOG.md" || old.is_none() { .Some(.Stable) } else { .None })?
 }
 
 /// Writes a change file with an unused name, and returns its path in the package.

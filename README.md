@@ -93,7 +93,7 @@ Uses the biggest bump of all change files. A minor bump turns `0.0.1` into `0.1.
 - `README.md`, only the version in `github:<owner>/<package>@v<version>`
 - `CHANGELOG.md`, with a new section at the top
 
-It also deletes the change files. If something is wrong, it changes nothing. If you stop it halfway, the next run tells you to restore the files with Git.
+It also deletes the change files. If something is wrong, it changes nothing. If you stop it halfway, the next run tells you to restore the files with Git. `CHANGELOG.md` then still has the texts of change files that you did not commit. If `CHANGELOG.md` is new, delete it last.
 
 ### `toetag tag`
 

@@ -48,7 +48,7 @@ test "a changelog must fit to package.blood" {
     for source in ["", "# demo\n", "## 0.0.9\n", "# demo\n\n## 0.0.8\n\n## 0.1.0\n", "## 0.0.9-rc.1\n"] { assert newest(source) == "ok" }
     for version in ["0.0.10", "0.1.0", "1.0.0-rc.1"] {
         assert newest("# demo\n\n## $version\n")
-            == "CHANGELOG.md has $version, but package.blood has 0.0.9; if toetag version was stopped, restore the files with git, or else make them equal"
+            == "CHANGELOG.md has $version, but package.blood has 0.0.9; if toetag version was stopped, restore the files with git (CHANGELOG.md has the texts of deleted files that git does not know, and if it is new, delete it last), or else make the versions equal"
     }
     for (source, title) in [
         ("# demo\n\n## [0.0.1] - 2026-01-01\n", "[0.0.1] - 2026-01-01"), ("## v0.0.2\n", "v0.0.2"), ("---\ntitle: x\n---\n\n## 0.0.1\n", "title: x"),
@@ -156,9 +156,10 @@ test "a search finds the same sections as a slow one" {
 test "no input makes the changelog reader trap" {
     verify.property(seed: 7, trials: 5000) { mut t =>
         let source = "${draw_text(mut t)}${t.utf8(20)}${draw_text(mut t)}"
-        for section in sections(source) {
+        for version in [Option<str>.None, .Some("9.9.9")] {
+            let section = find_section(source, version) ?? continue
             if section.start > section.body || section.body > section.end || section.end > source.len() { return false }
         }
-        true
+        section_text(source, "9.9.9").is_some() == find_section(source, .Some("9.9.9")).is_some()
     }
 }

@@ -225,6 +225,21 @@ priv fn verify_since(s: Sandbox) needs { World } fails { std.sys.IoError, std.sy
             .ends_with("toetag: git does not know \"$name\"; use a branch, tag or commit that this clone has, such as origin/main")
     }
     assert git_out(s, ["status", "--porcelain"])? == ""
+    // Each of these two branches has the commit of the other one, so there are two common commits.
+    for (name, file) in [("one", "1.txt"), ("two", "2.txt")] {
+        git_out(s, ["checkout", "--quiet", "-b", name.clone(), "main"])?
+        put(s, file, "x")?
+        commit(s)?
+    }
+    git_out(s, ["tag", "two-old"])?
+    git_out(s, ["merge", "--quiet", "--no-edit", "one"])?
+    git_out(s, ["checkout", "--quiet", "one"])?
+    git_out(s, ["merge", "--quiet", "--no-edit", "two-old"])?
+    assert toetag(s, ["status", "--since", "two"])?.ends_with("toetag add --empty if they need no release")
+    put(s, ".toetag/two.md", "---\n---\n")?
+    assert toetag(s, ["status", "--since", "two"])?.starts_with("0 ")
+    commit(s)?
+    assert toetag(s, ["status", "--since", "two"])?.starts_with("0 ")
     put(s, "package.blood", "Package { name: \"demo\", version: \"0.0.1-rc.1\" }")?
     commit(s)?
     put(s, "package.blood", "Package { name: \"demo\", version: \"0.0.1\" }")?
@@ -242,6 +257,8 @@ priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     put(s, "lib/a/b.txt", "")?
     commit(s)?
     assert toetag(s, ["status"])? == "1 toetag: no package.blood here or in a folder above; run toetag in a Blood package"
+    // A new package.blood is not a release.
+    assert toetag_in(s, "lib", ["status", "--since", "HEAD~1"])?.ends_with("toetag add --empty if they need no release")
     put(s, "lib/a/b.txt", "x")?
     assert toetag_in(s, "lib", ["status", "--since", "HEAD"])?.starts_with("1 ")
     assert toetag_in(s, "lib/a", ["add", "-b", "patch", "-m", "x"])?.starts_with("0 created .toetag/")
@@ -259,7 +276,10 @@ priv fn verify_folders(s: Sandbox) needs { World } fails { std.sys.IoError, std.
     put(s, "lib/refs/.keep", "")?
     put(s, "lib/config", ATTACK)?
     commit(s)?
-    assert toetag_in(s, "lib", ["status", "--since", "main"])?.ends_with("toetag add --empty if they need no release")
+    // Git does not know the name `main` there, but it runs the command for a commit.
+    for since in ["main", git_out(s, ["rev-parse", "main"])?] {
+        assert toetag_in(s, "lib", ["status", "--since", since.clone()])?.ends_with("toetag add --empty if they need no release")
+    }
     assert !std.sys.Fs.exists("${s.dir}/lib/attacked")?
 
     put(s, "workspace.blood", "")?

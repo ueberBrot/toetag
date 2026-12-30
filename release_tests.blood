@@ -94,38 +94,40 @@ test "a version that is too big says so" {
     assert plan_error(files) == "package.blood has the version 0.0.18446744073709551615, which is too big to raise"
 }
 
-/// Fails one time, at the step number `n`. The last step of the changelog is after its change.
-priv layer FailOnce(n: u64): std.sys.Fs needs { std.sys.Fs } {
-    let at: std.sync.Atomic<u64> = std.sync.Atomic.new(n)
+/// Fails at the step number `n`, and at all steps from number `stop`. The last step of the changelog
+/// is after its change.
+priv layer FailAt(n: u64, stop: u64): std.sys.Fs needs { std.sys.Fs } {
+    let at: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
-        count_down(at)?
+        step(at, n, stop)?
         std.sys.Fs.open_mode_os(path, how, mode)?
     }
     fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
-        count_down(at)?
+        step(at, n, stop)?
         std.sys.Fs.write_all(fd, bytes)?
     }
     fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
-        count_down(at)?
+        step(at, n, stop)?
         std.sys.Fs.rename_os(from, to)?
     }
     fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
-        count_down(at)?
+        step(at, n, stop)?
         std.sys.Fs.sync(fd, how)?
     }
     fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
-        count_down(at)?
+        step(at, n, stop)?
         std.sys.Fs.sync_dir_os(dir)?
     }
     fn remove(path: str) fails { std.sys.IoError } {
-        count_down(at)?
+        step(at, n, stop)?
         std.sys.Fs.remove(path)?
     }
     ..
 }
 
-priv fn count_down(at: std.sync.Atomic<u64>) fails { std.sys.IoError } {
-    if at.fetch_sub(1, .SeqCst) == 0 { fail std.sys.io(.Denied, "test") }
+priv fn step(at: std.sync.Atomic<u64>, n: u64, stop: u64) fails { std.sys.IoError } {
+    let now = at.fetch_add(1, .SeqCst)
+    if now == n || now >= stop { fail std.sys.io(.Denied, "test") }
 }
 
 test "a release that fails at any file changes nothing" {
@@ -134,7 +136,7 @@ test "a release that fails at any file changes nothing" {
         provide { std.sys.MemFs } {
             write_demo(Files { changelog: .None, ..demo_files([("a.md", PATCH), ("b.md", MINOR)]) })?
             let before = snapshot()?
-            let result = provide { FailOnce(n), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
+            let result = provide { FailAt(n, std.u64.MAX), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
             if result == "ok" { break }
             assert result.starts_with("io: ") && result.ends_with(": Permission denied")
             assert snapshot()? == before
@@ -162,6 +164,23 @@ test "a release that stops halfway is not released again" {
     }
 }
 
+test "an undo that stops halfway loses no change" {
+    let halfway: u64 = 0
+    for n in 0..11 {
+        for stop in n + 1..n + 20 {
+            provide { std.sys.MemFs } {
+                write_demo(Files { readme: .None, ..demo_files([("a.md", PATCH), ("b.md", MINOR)]) })?
+                let before = snapshot()?
+                provide { FailAt(n, stop), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
+                if snapshot()? == before { continue }
+                assert plan_error(read_files(find_repo("/repo")?)?).starts_with("CHANGELOG.md has 0.1.0, but package.blood has 0.0.1;")
+                halfway += 1
+            }
+        }
+    }
+    assert halfway > 10
+}
+
 /// Refuses to delete `b.md` and to write `a.md`.
 priv layer Locked: std.sys.Fs needs { std.sys.Fs } {
     fn remove(path: str) fails { std.sys.IoError } {
@@ -181,8 +200,9 @@ test "a file that can't be restored does not stop the others" {
         write_demo(files)?
         let before = snapshot()?
         let result = provide { Locked, std.sys.Stdio.Null, std.sys.Process.Test } { command(.Version) }
-        assert result == "/repo/.toetag/b.md: Permission denied; undoing the changes failed too, so restore these files with git: .toetag/a.md"
+        assert result == "/repo/.toetag/b.md: Permission denied; undoing the changes failed too, so restore these files with git: .toetag/a.md, CHANGELOG.md"
         std.sys.write_text("/repo/.toetag/a.md", PATCH)?
+        std.sys.write_text("/repo/CHANGELOG.md", files.changelog ?? "")?
         assert snapshot()? == before
     }
 }
@@ -190,7 +210,7 @@ test "a file that can't be restored does not stop the others" {
 test "an add that fails leaves no file" {
     provide { std.sys.MemFs } {
         write_demo(demo_files([]))?
-        let result = provide { FailOnce(0), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Add { bump: .None, message: .None, empty: true }) }
+        let result = provide { FailAt(0, std.u64.MAX), std.sys.Stdio.Null, std.sys.Process.Test } { command(.Add { bump: .None, message: .None, empty: true }) }
         assert result.ends_with("Permission denied")
         assert std.sys.Fs.list("/repo/.toetag")?.is_empty()
     }
@@ -199,7 +219,7 @@ test "an add that fails leaves no file" {
 test "a release that the checks refuse changes nothing" {
     let bad: Vec<(Files, str)> = [
         (demo_files([("a.md", PATCH), ("b.md", "no")]), ".toetag/b.md does not start with a line ---; add ---, \"demo\": patch and --- above the text"),
-        (Files { changelog: .Some("## 0.0.2"), ..demo_files([("a.md", PATCH)]) }, "CHANGELOG.md has 0.0.2, but package.blood has 0.0.1; if toetag version was stopped, restore the files with git, or else make them equal"),
+        (Files { changelog: .Some("## 0.0.2"), ..demo_files([("a.md", PATCH)]) }, "CHANGELOG.md has 0.0.2, but package.blood has 0.0.1; if toetag version was stopped, restore the files with git (CHANGELOG.md has the texts of deleted files that git does not know, and if it is new, delete it last), or else make the versions equal"),
         (Files { readme: .Some("github:me/demo@v9.0.0"), ..demo_files([("a.md", PATCH)]) }, "README.md installs v9.0.0 in line 1, but package.blood has 0.0.1; make them equal"),
         (Files { manifest: "Package { name: \"demo\", version: \"0.0.1-a\" }", ..demo_files([("a.md", PATCH)]) }, "package.blood has the version 0.0.1-a; toetag supports only versions such as 1.2.3"),
     ]

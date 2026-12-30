@@ -24,7 +24,7 @@ priv struct Plan {
 }
 
 /// Checks all files and returns what a release would do. Without a waiting change, this still
-/// checks that the versions in all files are equal.
+/// checks that the versions in the files fit together.
 priv fn plan(files: Files) -> Plan fails { Error } {
     let package = parse_package(files.manifest)?
     let changes: Vec<Change> = []
