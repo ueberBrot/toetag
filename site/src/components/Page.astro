@@ -1,6 +1,5 @@
 ---
-import besley from "@fontsource-variable/besley/files/besley-latin-wght-normal.woff2?url";
-
+import Arrival from "./Arrival.astro";
 import Card from "./Card.astro";
 import { blood, docs, file, github, website } from "../links.ts";
 import Brand from "./Brand.astro";
@@ -24,13 +23,7 @@ const { description, path = "", title } = Astro.props;
     <meta name="description" content={description} />
     <link rel="canonical" href={`${website}/${path}`} />
     <link rel="icon" href={file("favicon.svg")} type="image/svg+xml" />
-    <link
-      rel="preload"
-      href={besley}
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
+    <Arrival />
     <meta name="theme-color" content="#040407" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Toetag" />
