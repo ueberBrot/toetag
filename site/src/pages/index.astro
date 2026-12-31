@@ -1,0 +1,17 @@
+---
+import Page from "../components/Page.astro";
+import Action from "../sections/action/Action.astro";
+import Install from "../sections/Install.astro";
+import Story from "../sections/story/Story.astro";
+import Workspaces from "../sections/workspaces/Workspaces.astro";
+---
+
+<Page
+  title="Toetag: versions and changelogs for Blood packages"
+  description="Add a small file to each change of your Blood package. When you release, Toetag picks the next version and writes the changelog."
+>
+  <Story />
+  <Action />
+  <Workspaces />
+  <Install />
+</Page>

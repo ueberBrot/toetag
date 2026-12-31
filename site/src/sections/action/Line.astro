@@ -1,0 +1,23 @@
+---
+/**
+ * The one string through the holes of the three tags. It is drawn twice: once
+ * behind the tags, and once in front of them. The front one shows only the parts
+ * that go to a hole. The holes are at 20%, 50% and 80% of the width.
+ */
+interface Props {
+  front?: boolean;
+}
+const { front = false } = Astro.props;
+const path =
+  "M0 4Q120 38 240 50Q420 66 600 66Q780 66 960 50Q1080 38 1200 4";
+---
+
+<svg
+  class:list={["thread", { before: front }]}
+  viewBox="0 0 1200 96"
+  preserveAspectRatio="none"
+  aria-hidden="true"
+>
+  <path d={path}></path>
+  <path class="twist" d={path}></path>
+</svg>

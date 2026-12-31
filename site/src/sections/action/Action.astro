@@ -1,0 +1,65 @@
+---
+import Command from "../../components/Command.astro";
+import { docs } from "../../links.ts";
+import Line from "./Line.astro";
+
+import "./action.css";
+
+const tags = [
+  {
+    title: "Pull request",
+    text: "If you change code and forget the change file, the check fails.",
+  },
+  {
+    title: "Release pull request",
+    text: "It stays open and always has the next version and its changelog.",
+  },
+  {
+    title: "Merge",
+    text: "The action creates the Git tag and the GitHub release.",
+  },
+];
+---
+
+<section class="section action">
+  <div class="intro">
+    <h2>Let GitHub make the release</h2>
+    <div>
+      <p>
+        With the GitHub action, you only add change files and merge. This
+        command writes the workflow for your repo.
+      </p>
+      <Command text="toetag init" />
+      <a class="link" href={docs("action")}>Set up the action</a>
+    </div>
+  </div>
+  <div class="line">
+    <Line />
+    <ol data-line>
+      {
+        tags.map(({ text, title }) => (
+          <li>
+            <div>
+              <h3>{title}</h3>
+              <p>{text}</p>
+            </div>
+          </li>
+        ))
+      }
+    </ol>
+    <Line front />
+  </div>
+</section>
+
+<script>
+  // The tags on the line swing once, when the reader gets there.
+  const line = document.querySelector("[data-line]")!;
+  new IntersectionObserver(
+    (entries, observer) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      line.classList.add("seen");
+      observer.disconnect();
+    },
+    { threshold: 0.35 }
+  ).observe(line);
+</script>

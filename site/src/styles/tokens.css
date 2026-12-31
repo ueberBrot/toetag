@@ -1,0 +1,90 @@
+@import "@fontsource-variable/besley/wght.css";
+@import "@fontsource-variable/archivo/wght.css";
+@import "@fontsource-variable/spline-sans-mono/wght.css";
+@import "@fontsource/covered-by-your-grace/latin-400.css";
+
+/*
+ * System fonts with the measures of the web fonts, so that the text does not
+ * jump when these arrive. The numbers are measured: the width of our texts, and
+ * the ascent and descent in the font files.
+ */
+@font-face {
+  font-family: "Besley Fallback";
+  font-weight: 100 900;
+  src: local("Georgia Bold"), local("Georgia-Bold");
+  size-adjust: 113%;
+  ascent-override: 110.6%;
+  descent-override: 37.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Archivo Fallback";
+  font-weight: 100 550;
+  src: local("Arial"), local("ArialMT");
+  size-adjust: 98.1%;
+  ascent-override: 89.5%;
+  descent-override: 21.4%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Archivo Fallback";
+  font-weight: 551 900;
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  size-adjust: 96.3%;
+  ascent-override: 91.2%;
+  descent-override: 21.8%;
+  line-gap-override: 0%;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* obsidian, and the ink on it */
+  --ground: #040407;
+  --ground-raised: #0e0e13;
+  --ground-pressed: #1b1b23;
+  --line: #2a2830;
+  --bone: #efe9db;
+  --bone-dim: #c6beb3;
+  --bone-faint: #a0988f;
+
+  /* blood */
+  --red: #ff394b;
+  --red-light: #ff5a69;
+  --red-text: #ff7480;
+  --red-deep: #b5122a;
+
+  /* the tag */
+  --paper: #e9dec6;
+  --paper-ink: #1a0f0e;
+  --paper-print: #8a1f2b;
+  --pencil: #1d1b22;
+
+  /* type */
+  --face-title: "Besley Variable", "Besley Fallback", Georgia, serif;
+  --face-text: "Archivo Variable", "Archivo Fallback", Arial, sans-serif;
+  --face-code: "Spline Sans Mono Variable", ui-monospace, Menlo, monospace;
+  --face-hand: "Covered By Your Grace", "Bradley Hand", cursive;
+  --size-hero: clamp(3rem, 1.3rem + 5.2vw, 7rem);
+  --size-title: clamp(2.1rem, 1.5rem + 2.1vw, 3.4rem);
+  --size-lead: clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem);
+  --size-body: 1.0625rem;
+  --size-code: 0.9375rem;
+  --size-small: 0.9375rem;
+
+  /* space */
+  --edge: clamp(1.25rem, 5.6vw, 5rem);
+  --gutter: max(var(--edge), (100vw - 94rem) / 2);
+  --gap-section: clamp(6rem, 4rem + 8vw, 11rem);
+  --round: 0.375rem;
+  --tap: 2.75rem;
+
+  /* motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+::selection {
+  color: var(--ground);
+  background: var(--red);
+}
