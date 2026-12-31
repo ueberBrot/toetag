@@ -18,6 +18,7 @@ export default defineConfig({
       favicon: "/favicon.svg",
       components: {
         Head: "./src/components/docs/Head.astro",
+        PageTitle: "./src/components/docs/PageTitle.astro",
         SiteTitle: "./src/components/docs/SiteTitle.astro",
         SocialIcons: "./src/components/docs/Github.astro",
         ThemeProvider: "./src/components/docs/Nothing.astro",

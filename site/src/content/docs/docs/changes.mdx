@@ -3,6 +3,8 @@ title: Describe a change
 description: Add a change file with toetag add, or write one by hand.
 ---
 
+import Biggest from "../../../diagrams/Biggest.astro";
+
 Run this after a change, on the same branch:
 
 ```sh
@@ -27,7 +29,9 @@ The bump says how far the version goes up.
 | `minor` | `0.1.0` | `1.3.0` |
 | `major` | `1.0.0` | `2.0.0` |
 
-If there are several changes, the biggest bump counts.
+If there are several changes, the biggest bump counts:
+
+<Biggest />
 
 ## Write the text for your users
 

@@ -1,0 +1,100 @@
+---
+/** The main branch is a string. Two pull requests leave it and come back. */
+import Mark from "../components/Mark.astro";
+---
+
+<ol class="branches not-content">
+  <li>
+    <p class="name">Your pull request</p>
+    <p>
+      The action checks that it has a new change file or a new version, if it
+      changes files outside <code>.toetag/</code>.
+    </p>
+  </li>
+  <li class="release">
+    <p class="name">The release pull request</p>
+    <p>
+      The action opens it, with the next version and the changelog. Each merge
+      into <code>main</code> updates it.
+    </p>
+  </li>
+  <li class="done">
+    <Mark />
+    <p class="name">The release</p>
+    <p>
+      When you merge the release pull request, the action creates the tag and
+      the GitHub release.
+    </p>
+  </li>
+</ol>
+
+<style>
+  .branches {
+    --string: #d8cdb8;
+    position: relative;
+    display: grid;
+    gap: 2.25rem;
+    margin-block: 2rem;
+    padding: 1rem 0 0;
+    list-style: none;
+  }
+  /* The main branch */
+  .branches::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 5rem calc(1rem - 1.5px);
+    width: 3px;
+    background: var(--string);
+  }
+  li {
+    position: relative;
+    min-height: 6rem;
+    margin: 0;
+    padding-left: 5rem;
+  }
+  /* A branch leaves the string and comes back to it. */
+  li:not(.done)::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 1rem;
+    width: 2.25rem;
+    border: 3px solid var(--string);
+    border-left: 0;
+    border-radius: 0 3rem 3rem 0 / 0 2.5rem 2.5rem 0;
+  }
+  li.release::before {
+    border-color: var(--red);
+  }
+  /* The knots */
+  li:not(.done)::after {
+    content: "";
+    position: absolute;
+    inset: calc(-0.35rem + 1.5px) auto calc(-0.35rem + 1.5px) 0.65rem;
+    width: 0.7rem;
+    background:
+      radial-gradient(circle, var(--string) 68%, transparent 72%) top / 0.7rem
+        0.7rem no-repeat,
+      radial-gradient(circle, var(--string) 68%, transparent 72%) bottom /
+        0.7rem 0.7rem no-repeat;
+  }
+  .done :global(svg) {
+    position: absolute;
+    top: -0.9rem;
+    left: -0.4rem;
+    width: 2.8rem;
+    color: var(--red);
+  }
+  p {
+    margin: 0.4rem 0 0;
+  }
+  .name {
+    margin: 0;
+    color: var(--bone);
+    font: 800 1.35rem / 1.2 var(--face-title);
+    letter-spacing: -0.02em;
+  }
+  code {
+    color: var(--bone);
+    font-size: 0.92em;
+  }
+</style>

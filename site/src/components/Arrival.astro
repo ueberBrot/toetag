@@ -1,0 +1,30 @@
+---
+/** Makes the next page complete at once, so that nothing flashes. */
+import besley from "@fontsource-variable/besley/files/besley-latin-wght-normal.woff2?url";
+import archivo from "@fontsource-variable/archivo/files/archivo-latin-wght-normal.woff2?url";
+import spline from "@fontsource-variable/spline-sans-mono/files/spline-sans-mono-latin-wght-normal.woff2?url";
+
+import { docs } from "../links.ts";
+
+/* The browser prepares a page of the docs when the reader points at its link. */
+const rules = JSON.stringify({
+  prerender: [
+    {
+      eagerness: "moderate",
+      where: {
+        and: [
+          { href_matches: `${docs()}*` },
+          { not: { selector_matches: "[href^='#']" } },
+        ],
+      },
+    },
+  ],
+});
+---
+
+{
+  [besley, archivo, spline].map((font) => (
+    <link rel="preload" href={font} as="font" type="font/woff2" crossorigin />
+  ))
+}
+<script is:inline type="speculationrules" set:html={rules} />

@@ -1,0 +1,110 @@
+---
+/** The versions from the start of the pre-releases to the stable release. */
+import "./tag.css";
+
+const versions = [
+  { version: "0.0.1", note: "stable" },
+  { version: "0.1.0", note: "rc.0", command: "toetag pre enter rc" },
+  { version: "0.1.0", note: "rc.1" },
+  { version: "0.1.0", note: "stable", command: "toetag pre exit" },
+];
+---
+
+<ol class="versions-line not-content">
+  {
+    versions.map(({ command, note, version }, i) => (
+      <li>
+        <p class:list={["slip", { red: i === versions.length - 1 }]}>
+          <strong>{version}</strong>
+          <span>{note}</span>
+        </p>
+        {command && (
+          <p class="after">
+            after <code>{command}</code>
+          </p>
+        )}
+      </li>
+    ))
+  }
+</ol>
+
+<style>
+  .versions-line {
+    --string: #d8cdb8;
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: clamp(0.5rem, 2.5vw, 1.5rem);
+    margin-block: 2rem;
+    padding: 0;
+    list-style: none;
+  }
+  /* The string is behind the tags. */
+  .versions-line::before {
+    content: "";
+    position: absolute;
+    top: calc(1.35rem - 1.25px);
+    left: 0;
+    width: calc(100% - 100% / 8);
+    height: 2.5px;
+    background: var(--string);
+  }
+  li,
+  .slip {
+    position: relative;
+    margin: 0;
+  }
+  .slip {
+    --hole-x: 50%;
+    --hole-y: 1.35rem;
+    display: grid;
+    gap: 0.15rem;
+    padding: 2.6rem 0.25rem 1rem;
+    text-align: center;
+    clip-path: polygon(
+      1.3rem 0,
+      calc(100% - 1.3rem) 0,
+      100% 1.3rem,
+      100% 100%,
+      0 100%,
+      0 1.3rem
+    );
+  }
+  /* It comes over the edge and goes into the hole. */
+  .slip::after {
+    content: "";
+    position: absolute;
+    top: calc(1.35rem - 1.25px);
+    left: 0;
+    width: 50%;
+    height: 2.5px;
+    background: linear-gradient(90deg, var(--string) 82%, var(--ground));
+    box-shadow: 0 0 2px rgb(26 15 14 / 70%);
+  }
+  span {
+    font: 500 0.9375rem / 1.3 var(--face-code);
+  }
+  .after {
+    margin-top: 0.6rem;
+    font-size: 0.875rem;
+    line-height: 1.45;
+    text-align: center;
+  }
+  .after code {
+    display: block;
+    color: var(--bone);
+    font-size: 0.8125rem;
+    white-space: normal;
+  }
+  @media (width < 40rem) {
+    strong {
+      font-size: 1.15rem;
+    }
+    .after {
+      font-size: 0.8125rem;
+    }
+    .after code {
+      font-size: 0.75rem;
+    }
+  }
+</style>

@@ -3,6 +3,8 @@ title: Workspaces
 description: Release several Blood packages from one repo, with one version or with their own.
 ---
 
+import Groups from "../../../diagrams/Groups.astro";
+
 If your repo has a `workspace.blood`, `toetag` finds the packages itself. Each one gets its own `CHANGELOG.md`. A package without a `version` gets no release.
 
 ## Describe a change
@@ -45,6 +47,10 @@ If you want something else, create `.toetag/config.json`:
 | `fixed` | These packages always have the same version |
 | `linked` | These packages get the same version if they change in the same release |
 | `ignore` | These packages get no release, and their change files wait |
+
+This is what a release does if `core`, `json` and `demo` have a change:
+
+<Groups />
 
 With `fixed` or `linked`, all other packages have their own versions, and the tags are `<package>-v<version>`. If each package needs its own version, use `{"fixed": []}`.
 
