@@ -1,6 +1,6 @@
 Package {
     name: "toetag"
-    version: "0.0.0"
+    version: "0.0.1"
     toolchain: "0.0.28"
     src: "src"
     entry: "toetag.main"
