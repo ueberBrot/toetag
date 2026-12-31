@@ -3,11 +3,13 @@ title: GitHub action
 description: Let GitHub check pull requests and make your releases.
 ---
 
-The action does three things:
+import Branches from "../../../diagrams/Branches.astro";
 
-- It checks that a pull request with changes outside `.toetag/` has a new change file or a new version. It skips the pull requests of Dependabot.
-- It keeps a pull request open with the next release.
-- When you merge that pull request, it creates the tag and the GitHub release.
+The action checks your pull requests and makes the releases.
+
+<Branches />
+
+It does not check the pull requests of Dependabot.
 
 ## Set it up
 

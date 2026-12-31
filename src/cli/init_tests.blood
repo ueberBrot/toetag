@@ -3,7 +3,7 @@ namespace toetag
 
 test "the docs have the workflow that init writes" {
     provide { std.sys.Host } {
-        let docs = std.sys.Fs.read_text("site/src/content/docs/docs/action.md")?
+        let docs = std.sys.Fs.read_text("site/src/content/docs/docs/action.mdx")?
         assert docs.contains("```yaml\n${workflow_text("main", "<version>", "<commit>")}```\n")
     }
 }

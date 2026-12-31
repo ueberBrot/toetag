@@ -1,0 +1,93 @@
+---
+import { Image } from "astro:assets";
+
+import { scene } from "../../scene.ts";
+import Tag from "../../sections/story/Tag.astro";
+
+import "../../sections/story/tag.css";
+
+const { entry } = Astro.locals.starlightRoute;
+---
+
+<div class="title">
+  <h1 id="_top">{entry.data.title}</h1>
+  {
+    entry.id === "docs" && (
+      <div
+        class="feet"
+        aria-hidden="true"
+        style={{
+          "--knot-x": String(scene.knotX),
+          "--knot-y": String(scene.knotY),
+          "--scene-ratio": String(scene.image.width / scene.image.height),
+        }}
+      >
+        <Image
+          src={scene.image}
+          alt=""
+          widths={[600, 1200]}
+          sizes="36rem"
+          format="avif"
+          quality={60}
+          loading="eager"
+        />
+        <div class="hang">
+          <Tag />
+        </div>
+      </div>
+    )
+  }
+</div>
+
+<style>
+  .title {
+    container: title / inline-size;
+    margin-top: 1rem;
+  }
+  .feet {
+    --wide: 31rem;
+    --tag-width: 3.7rem;
+    --toe-x: 0px;
+    --string: 2.4rem;
+    position: relative;
+    /* The right edge of the picture, where the sheet goes into the dark. */
+    max-width: calc(var(--wide) * 0.69);
+    height: 13rem;
+    margin-top: 1rem;
+    overflow: hidden;
+    mask: linear-gradient(90deg, #000 65%, transparent);
+  }
+  img {
+    position: absolute;
+    top: 0;
+    left: calc(var(--wide) * -0.31);
+    width: var(--wide);
+    max-width: none;
+    height: auto;
+  }
+  .hang {
+    position: absolute;
+    top: calc(var(--wide) / var(--scene-ratio) * var(--knot-y) + var(--string));
+    left: calc(var(--wide) * (var(--knot-x) - 0.31));
+  }
+  /* The string from the toe to the tag */
+  .hang::before {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: -1px;
+    width: 2px;
+    height: var(--string);
+    background: #d8cdb8;
+  }
+  /* The picture is beside the title if both fit. */
+  @container title (width >= 38rem) {
+    .feet {
+      margin: -1.5rem 0 0 23rem;
+    }
+    h1:has(+ .feet) {
+      position: absolute;
+      margin-top: 4.5rem;
+    }
+  }
+</style>
