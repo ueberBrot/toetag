@@ -17,7 +17,7 @@ The action does three things:
    toetag init
    ```
 
-2. Let GitHub Actions create pull requests. Open `https://github.com/<owner>/<repo>/settings/actions`, select "Allow GitHub Actions to create and approve pull requests" and save. `toetag init` prints this link, and a command that does the same.
+2. Let GitHub Actions create pull requests. In your repo on GitHub, open Settings > Actions > General, select "Allow GitHub Actions to create and approve pull requests" and save. `toetag init` prints the link, and a command that does the same.
 
 3. Commit the file and push it. If you do that in a pull request, run `toetag add --empty` first and commit that file too.
 

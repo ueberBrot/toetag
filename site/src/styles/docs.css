@@ -168,7 +168,8 @@ site-search button[data-open-modal] {
   color: var(--bone);
 }
 .sl-markdown-content :not(pre) > code {
-  overflow-wrap: anywhere;
+  /* A flag must not break after its hyphens. */
+  white-space: nowrap;
 }
 
 /* contents and links to the next page */
