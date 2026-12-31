@@ -18,3 +18,7 @@ updates:
     groups:
       site:
         patterns: ["*"]
+    # `astro check` does not support TypeScript 7 yet. Remove this when it does.
+    ignore:
+      - dependency-name: typescript
+        versions: [">=7"]
