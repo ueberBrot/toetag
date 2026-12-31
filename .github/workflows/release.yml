@@ -17,8 +17,7 @@ defaults:
     shell: bash
 
 jobs:
-  # Opens or updates the release pull request, or finds out that a release is due. This repo uses its own action, with a
-  # program that it builds here, so that the first release needs no earlier one.
+  # Opens or updates the release pull request, or finds out that a release is due.
   plan:
     name: See what is next
     if: github.ref == 'refs/heads/main'
@@ -30,18 +29,9 @@ jobs:
     outputs:
       next: ${{ steps.toetag.outputs.next }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Blood
-        run: |
-          .github/install-blood.sh "$RUNNER_TEMP/blood"
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - run: blood build --release -o "$RUNNER_TEMP/toetag"
       - id: toetag
-        uses: ./
+        uses: ueberBrot/toetag@697b3811f375498b821829b6c4bb6e5fba8c7585 # v0.0.1
         with:
-          program: ${{ runner.temp }}/toetag
           release: false
           version-script: .github/set-version.sh
 
@@ -120,10 +110,8 @@ jobs:
           cd "$RUNNER_TEMP/release"
           printf '%s  toetag-%s.tar.gz\n' "$MACOS_ARM64" macos-arm64 "$LINUX_ARM64" linux-arm64 "$LINUX_X86_64" linux-x86_64 > SHA256SUMS.txt
           sha256sum --check --strict SHA256SUMS.txt
-          tar -xzf toetag-linux-x86_64.tar.gz -C "$RUNNER_TEMP" toetag
-      - uses: ./
+      - uses: ueberBrot/toetag@697b3811f375498b821829b6c4bb6e5fba8c7585 # v0.0.1
         with:
-          program: ${{ runner.temp }}/toetag
           files: |
             ${{ runner.temp }}/release/toetag-*.tar.gz
             ${{ runner.temp }}/release/SHA256SUMS.txt

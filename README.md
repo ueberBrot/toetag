@@ -51,7 +51,7 @@ This command writes the workflow for your repo:
 toetag init
 ```
 
-[Set up the action](https://ueberbrot.github.io/toetag/docs/action/)
+[Set up the action](https://ueberbrot.github.io/toetag/docs/action/), or see it on [GitHub Marketplace](https://github.com/marketplace/actions/toetag-for-blood)
 
 ## More
 

@@ -50,6 +50,4 @@ jobs:
       - run: tests/install.sh "$RUNNER_TEMP/toetag"
       - run: tests/action.sh "$RUNNER_TEMP/toetag"
       - if: github.event_name == 'pull_request'
-        uses: ./
-        with:
-          program: ${{ runner.temp }}/toetag
+        uses: ueberBrot/toetag@697b3811f375498b821829b6c4bb6e5fba8c7585 # v0.0.1
