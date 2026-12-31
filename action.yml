@@ -1,5 +1,5 @@
 name: Toetag for Blood
-description: Release Blood packages with change files. Checks pull requests, opens the release pull request, and creates tags and GitHub releases.
+description: Release Blood packages with change files. Opens the release pull request, then creates the tags and GitHub releases.
 branding:
   icon: tag
   color: red
