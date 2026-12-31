@@ -1,0 +1,253 @@
+@import "./tokens.css";
+@import "./parts.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  background: var(--ground);
+  scrollbar-color: var(--bone-faint) var(--ground);
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  overflow-x: clip;
+  color: var(--bone-dim);
+  font: 400 var(--size-body) / 1.6 var(--face-text);
+}
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+pre,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+h1,
+h2 {
+  color: var(--bone);
+  font-family: var(--face-title);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+h2 {
+  font-weight: 800;
+  font-size: var(--size-title);
+  line-height: 1.06;
+}
+p {
+  max-width: 34rem;
+  text-wrap: pretty;
+}
+code,
+pre {
+  font-family: var(--face-code);
+  font-variant-ligatures: none;
+}
+:not(pre) > code {
+  color: var(--bone);
+  font-size: 0.92em;
+}
+.skip {
+  position: absolute;
+  z-index: 9;
+  inset: 0.75rem auto auto 0.75rem;
+  padding: 0.6rem 1rem;
+  color: var(--ground);
+  background: var(--red);
+}
+.skip:not(:focus) {
+  clip-path: inset(50%);
+}
+
+.link {
+  color: var(--bone);
+  text-decoration: underline 1.5px var(--red);
+  text-underline-offset: 0.3em;
+  transition: color 150ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .link:hover {
+    color: var(--red-text);
+  }
+}
+
+/* A button is a small tag: two cut corners and a hole for the string. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 3.25rem;
+  padding: 0 1.5rem;
+  color: var(--bone);
+  font: 650 1.0625rem / 1 var(--face-text);
+  text-decoration: none;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  transition:
+    scale 160ms var(--ease-out),
+    background-color 150ms ease;
+}
+.button.main {
+  gap: 0.9rem;
+  padding-left: 1.15rem;
+  color: var(--ground);
+  background: var(--red);
+  clip-path: polygon(
+    0.8rem 0,
+    100% 0,
+    100% 100%,
+    0.8rem 100%,
+    0 calc(100% - 0.8rem),
+    0 0.8rem
+  );
+}
+.button.main::before {
+  content: "";
+  width: 0.7rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--ground);
+  box-shadow: 0 0 0 2.5px var(--red-deep);
+}
+.holds-button {
+  display: inline-flex;
+}
+.holds-button:has(:focus-visible) {
+  outline: 2px solid var(--bone);
+  outline-offset: 4px;
+}
+.holds-button :focus-visible {
+  outline: 0;
+}
+.button:active {
+  scale: 0.97;
+}
+@media (hover: hover) and (pointer: fine) {
+  .button.main:hover {
+    background: var(--red-light);
+  }
+}
+
+/* A command with a copy button. */
+.command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  color: var(--bone);
+  background: var(--ground-raised);
+  border-radius: var(--round);
+}
+.command pre {
+  padding: 0.95rem 0 0.95rem 1.2rem;
+  font-size: var(--size-code);
+  line-height: 1.6;
+}
+.command pre,
+.output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.command button {
+  min-width: 4.6rem;
+  min-height: var(--tap);
+  padding: 0 1.1rem;
+  color: var(--bone-faint);
+  font: 550 0.9375rem / 1 var(--face-text);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--round);
+  transition: color 150ms ease;
+}
+@media (scripting: none) {
+  .command button {
+    visibility: hidden;
+  }
+}
+.command button span {
+  display: inline-block;
+  /* "Copied" fits too, so the button keeps its width. */
+  min-width: 3.4em;
+  transition: scale 160ms var(--ease-out);
+}
+.command button:active span {
+  scale: 0.95;
+}
+@media (hover: hover) and (pointer: fine) {
+  .command button:hover {
+    color: var(--bone);
+  }
+}
+.output {
+  padding: 1rem 1.2rem;
+  color: var(--bone-dim);
+  font-size: var(--size-code);
+  line-height: 1.7;
+  background: var(--ground-raised);
+  border-radius: var(--round);
+}
+
+.top {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.6rem var(--gutter);
+}
+.top nav {
+  display: flex;
+  gap: 1.75rem;
+}
+.top nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--bone-dim);
+  font-weight: 500;
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .top nav a:hover {
+    color: var(--red-text);
+  }
+}
+
+.section {
+  padding: var(--gap-section) var(--gutter) 0;
+}
+.bottom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem 2.5rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--gap-section);
+  padding: 2rem var(--gutter) 2.5rem;
+  color: var(--bone-faint);
+  font-size: var(--size-small);
+  border-top: 1px solid var(--line);
+}
+.bottom ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.75rem;
+}
+.bottom a:not(.brand) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  color: inherit;
+  text-underline-offset: 0.3em;
+}

@@ -1,0 +1,19 @@
+---
+interface Props {
+  text: string;
+}
+const { text } = Astro.props;
+// A long address breaks after a slash, and a flag does not break.
+const parts = text.split(/(?<=\/)(?!\/)|(?<=\s)(?=-)|(?<=\s-\S*)(?=\s)/);
+---
+
+<div class="command">
+  <pre><code>{parts.map((part) => part.startsWith("-") ? <span class="flag">{part}</span> : <>{part}<wbr /></>)}</code></pre>
+  <button type="button" data-copy={text} aria-label={`Copy: ${text}`}>
+    <span aria-live="polite">Copy</span>
+  </button>
+</div>
+
+<script>
+  import "../scripts/copy.ts";
+</script>

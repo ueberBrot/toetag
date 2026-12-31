@@ -1,0 +1,59 @@
+---
+import { docs } from "../../links.ts";
+
+import "./workspaces.css";
+
+/* `core` and `cli` change, and the other two do not. */
+const packages = [
+  { name: "core", same: "0.1.0", own: "0.1.0", from: "0.0.1", bump: "minor" },
+  { name: "cli", same: "0.1.0", own: "0.0.2", from: "0.0.1", bump: "patch" },
+  { name: "json", same: "0.1.0", own: "0.0.1", from: "0.0.1" },
+  { name: "yaml", same: "0.1.0", own: "0.0.1", from: "0.0.1" },
+];
+---
+
+<section class="section workspaces">
+  <div class="intro">
+    <h2>One repo, many packages</h2>
+    <p>
+      Toetag finds the packages of your workspace. They can share one version,
+      or each one can have its own.
+    </p>
+    <fieldset>
+      <legend>Versions of the packages</legend>
+      <label
+        ><input type="radio" name="versions" value="same" checked /><span
+          >One version</span
+        ></label
+      >
+      <label
+        ><input type="radio" name="versions" value="own" /><span
+          >Separate versions</span
+        ></label
+      >
+    </fieldset>
+    <a class="link" href={docs("workspaces")}>Set up a workspace</a>
+  </div>
+  <ul class="wall">
+    {
+      packages.map(({ bump, from, name, own, same }) => (
+        <li class="drawer" data-changed={bump ? "" : undefined}>
+          <div class="front">
+            <p class="label">
+              <strong>{name}</strong>
+              <span class="versions">
+                <span class="same">
+                  {from} -&gt; {same}
+                </span>
+                <span class="own">
+                  {own === from ? `${from} stays` : `${from} -> ${own}`}
+                </span>
+              </span>
+            </p>
+            <span class="handle" />
+          </div>
+        </li>
+      ))
+    }
+  </ul>
+</section>

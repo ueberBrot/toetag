@@ -1,4 +1,4 @@
-name: toetag
+name: Toetag for Blood
 description: Release Blood packages with change files. Checks pull requests, opens the release pull request, and creates tags and GitHub releases.
 branding:
   icon: tag

@@ -1,0 +1,361 @@
+.story {
+  /* On the foot, the tag is small. Beside the steps, it is this much larger. */
+  --tag-width: clamp(8rem, min(10.6vw, 17svh), 12rem);
+  --tag-growth: 1.65;
+  /* This far to the right, the tag does not swing into the text. */
+  --toe-x: calc(50% + 5rem);
+  --scene-width: min(88vw, 106rem);
+  /* In a wide and low window, the sheet stays below the links at the top. */
+  --toe-y: max(clamp(9.5rem, 23svh, 16rem), var(--scene-width) * 0.145);
+  /* The string is so long that both feet stay in sight. */
+  --drop: calc(var(--scene-width) * 0.11);
+  position: relative;
+  margin-top: -6rem;
+}
+
+/* The scene is placed so that the knot on the toe is always at the same point. */
+.scene {
+  position: absolute;
+  z-index: 0;
+  top: calc(
+    var(--toe-y) - var(--scene-width) / var(--scene-ratio) * var(--knot-y)
+  );
+  left: calc(var(--toe-x) - var(--scene-width) * var(--knot-x));
+  right: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.scene img {
+  display: block;
+  width: var(--scene-width);
+  max-width: none;
+  height: auto;
+}
+
+.rail {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  pointer-events: none;
+}
+.hang {
+  position: relative;
+  height: calc(50svh + var(--tag-width) * var(--tag-growth) * 0.83 - var(--drop));
+  margin-top: calc(var(--toe-y) + var(--drop));
+}
+.js .hang {
+  position: sticky;
+  /* It stops here when the toe leaves the window. */
+  top: calc(var(--drop) - 14px);
+}
+/* Without the script, the tag stays with the foot, on this string. */
+html:not(.js) .hang::after {
+  content: "";
+  position: absolute;
+  top: calc(-1 * var(--drop));
+  left: calc(var(--toe-x) - 1.5px);
+  width: 3px;
+  height: calc(var(--drop) - var(--tag-width) * 0.1);
+  background: #d8cdb8;
+}
+.string {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+.string path {
+  fill: none;
+  stroke: #d8cdb8;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.string path + path {
+  stroke: #6b5f55;
+  stroke-width: 1.4;
+  stroke-dasharray: 2.5 4;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .js .tag {
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: pan-y;
+  }
+  .js .tag.held {
+    cursor: grabbing;
+  }
+}
+
+.hero {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  width: min(100%, calc(50% + 6rem));
+  min-height: max(44rem, min(100svh, 60rem));
+  padding: 7rem 0 4rem var(--gutter);
+}
+.hero h1 {
+  max-width: 6.4em;
+  font-weight: 850;
+  font-size: var(--size-hero);
+  line-height: 0.98;
+}
+.lead {
+  max-width: 24em;
+  margin-top: 2.1rem;
+  font-size: var(--size-lead);
+  line-height: 1.5;
+}
+@media (width >= 60rem), (width >= 40rem) and (height < 40rem) {
+  /* The tag hangs beside the text, also in a narrow window. */
+  .lead {
+    max-width: min(24em, 50vw - var(--gutter) - 2.5rem);
+  }
+}
+.lead strong {
+  color: var(--red-text);
+  font-weight: 750;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.75rem;
+  align-items: center;
+  margin-top: 2.25rem;
+}
+
+.steps {
+  position: relative;
+  z-index: 1;
+}
+.step {
+  display: grid;
+  align-items: center;
+  /* In a narrow window, the tag beside it needs room to swing. */
+  width: min(34rem, 44vw);
+  min-height: min(100svh, 60rem);
+  margin-left: var(--gutter);
+  padding-block: 2.5rem;
+}
+.step > div {
+  display: grid;
+  gap: 1.25rem;
+}
+.step .command {
+  margin-top: 0.5rem;
+}
+.step .output b {
+  color: var(--bone);
+  font-weight: 650;
+}
+
+/* The question of `toetag add`, as the terminal shows it. */
+.ask {
+  min-width: 0;
+  padding: 1rem 0.6rem 0.7rem;
+  font: 400 var(--size-code) / 1.5 var(--face-code);
+  background: var(--ground-raised);
+  border: 0;
+  border-radius: var(--round);
+}
+.ask legend {
+  float: left;
+  width: 100%;
+  padding: 0 0.6rem 0.5rem;
+  color: var(--bone);
+}
+.ask label {
+  clear: both;
+  display: grid;
+  grid-template-columns: 1rem 3.6rem minmax(0, 1fr);
+  gap: 0.6rem;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0 0.6rem;
+  color: var(--bone-faint);
+  cursor: pointer;
+  border-radius: 0.25rem;
+  transition: color 150ms ease;
+}
+.ask input {
+  appearance: none;
+  width: 0.62rem;
+  height: 0.8rem;
+  margin: 0;
+  cursor: pointer;
+  outline: 0;
+  background: var(--red);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  opacity: 0;
+}
+.ask input:checked {
+  opacity: 1;
+}
+.ask label:has(:checked) {
+  color: var(--bone);
+  background: var(--ground-pressed);
+}
+.ask label:has(:checked) .bump {
+  color: var(--red-text);
+}
+.ask label:has(:focus-visible) {
+  outline: 2px solid var(--bone);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ask label:hover {
+    color: var(--bone);
+  }
+}
+
+/* The light goes on. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .scene img {
+    opacity: 0.06;
+  }
+  .lit .scene img {
+    opacity: 1;
+  }
+  .opening .scene img {
+    animation: light 1100ms;
+  }
+}
+@keyframes light {
+  0% {
+    opacity: 0.06;
+    animation-timing-function: step-end;
+  }
+  22% {
+    opacity: 0.55;
+    animation-timing-function: ease-out;
+  }
+  42% {
+    opacity: 0.16;
+    animation-timing-function: var(--ease-out);
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/*
+ * A narrow window: the picture and the tag are above the text. The script has
+ * the same condition.
+ */
+@media (width < 40rem), (width < 60rem) and (height >= 40rem) {
+  .story {
+    --tag-width: 6rem;
+    --tag-growth: 1.4;
+    --toe-x: 36%;
+    --toe-y: 8.5rem;
+    --drop: 2.6rem;
+    --scene-width: min(190vw, 62rem);
+  }
+  .hero {
+    align-content: start;
+    width: 100%;
+    min-height: 0;
+    /* Below the tag, and below the picture. */
+    padding: max(
+        var(--toe-y) + var(--drop) + var(--tag-width) * 1.65 + 2rem,
+        var(--toe-y) + var(--scene-width) / var(--scene-ratio) *
+          (1 - var(--knot-y)) + 0.75rem
+      )
+      var(--gutter) 3rem;
+  }
+  .hero h1 {
+    max-width: none;
+  }
+  .hang {
+    height: calc(var(--tag-width) * var(--tag-growth) * 1.65);
+  }
+  /* The text goes away behind the tag. There, a tap must not hit a button. */
+  .js .hang::before,
+  .js .hang::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -5rem 0 0;
+    background: var(--ground);
+    opacity: 0;
+    transition: opacity 160ms ease;
+  }
+  .js .hang::after {
+    inset: 100% 0 -3.5rem;
+    background: linear-gradient(var(--ground), transparent);
+  }
+  .js .hang.stuck::before,
+  .js .hang.stuck::after {
+    opacity: 1;
+  }
+  .js .hang.stuck::before {
+    pointer-events: auto;
+  }
+  .step {
+    align-items: start;
+    width: auto;
+    min-height: min(82svh, 44rem);
+    margin-inline: var(--gutter);
+    padding: 6rem 0 0;
+  }
+  .step:last-child {
+    min-height: 0;
+    padding-bottom: 14rem;
+  }
+  /* The keyboard focus stays below the tag. */
+  .js .story :is(a, button, input) {
+    scroll-margin-top: 19rem;
+  }
+}
+
+/* In a small window, the tag stays with the foot and does not cover the text. */
+@media (width < 40rem) and (height < 40rem) {
+  .story {
+    --tag-growth: 1;
+  }
+  .js .story :is(a, button, input) {
+    scroll-margin-top: 0;
+  }
+  .js .hang {
+    position: relative;
+    top: 0;
+  }
+  .js .hang::before,
+  .js .hang::after {
+    content: none;
+  }
+}
+
+@media (40rem <= width < 60rem) and (height >= 40rem) {
+  .story {
+    --toe-x: 50%;
+    --toe-y: 9.5rem;
+    --scene-width: max(52rem, 93vw);
+  }
+}
+
+/* A phone on its side: all is beside each other, as in a wide window. */
+@media (40rem <= width < 60rem) and (height < 40rem) {
+  .story {
+    --tag-width: 6rem;
+    --tag-growth: 1.4;
+    --toe-x: 60%;
+    --toe-y: 7.5rem;
+    --drop: 2.6rem;
+  }
+  .hero {
+    min-height: 0;
+    padding-top: 6rem;
+  }
+  .hero h1 {
+    font-size: 3rem;
+  }
+}
+@media (width < 60rem) {
+  .hint {
+    display: none;
+  }
+}

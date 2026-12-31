@@ -1,0 +1,99 @@
+---
+import { Image } from "astro:assets";
+
+import empty from "../assets/nobody.png";
+import Page from "../components/Page.astro";
+import { docs, home } from "../links.ts";
+---
+
+<Page
+  title="Page not found: Toetag"
+  description="This page does not exist."
+  path="404.html"
+>
+  <div class="missing">
+    <Image
+      src={empty}
+      alt=""
+      widths={[900, 1400]}
+      sizes="90vw"
+      format="avif"
+      quality={60}
+      loading="eager"
+    />
+    <div>
+      <h1>Nobody here.</h1>
+      <p>This page does not exist, or it has a new address.</p>
+      <p class="ways">
+        <a class="link" href={home}>Go to the start</a>
+        <a class="link" href={docs()}>Read the docs</a>
+      </p>
+    </div>
+  </div>
+</Page>
+
+<style>
+  .missing {
+    position: relative;
+    display: grid;
+    align-items: center;
+    min-height: 70svh;
+    padding: 2rem var(--gutter);
+    overflow: hidden;
+  }
+  .missing div {
+    position: relative;
+    display: grid;
+    gap: 1.25rem;
+  }
+  h1 {
+    max-width: 5em;
+    font-weight: 850;
+    font-size: var(--size-hero);
+    line-height: 0.98;
+  }
+  .ways {
+    display: flex;
+    gap: 1.75rem;
+    margin-top: 0.75rem;
+  }
+  img {
+    position: absolute;
+    top: 50%;
+    right: -14%;
+    /* The whole table fits into the height. */
+    width: min(100vw, 150svh);
+    max-width: none;
+    height: auto;
+    translate: 0 -50%;
+  }
+  /* The table is above the text. */
+  @media (width < 60rem) {
+    .missing {
+      --wide: min(200vw, 64rem, 120svh);
+      align-items: end;
+      min-height: 80svh;
+      padding-top: calc(var(--wide) * 0.41 + 1rem);
+    }
+    img {
+      top: calc(var(--wide) * -0.06);
+      right: calc(var(--wide) * -0.24);
+      width: var(--wide);
+      translate: none;
+    }
+  }
+  /* In a low window, the table is beside the text again. */
+  @media (40rem <= width < 60rem) and (height < 40rem) {
+    .missing {
+      align-items: center;
+      min-height: 44vw;
+      padding-top: 2rem;
+    }
+    img {
+      top: 50%;
+      right: -14%;
+      width: 100vw;
+      translate: 0 -50%;
+    }
+  }
+</style>

@@ -1,0 +1,135 @@
+---
+import { Image } from "astro:assets";
+
+import Command from "../../components/Command.astro";
+import { docs } from "../../links.ts";
+import { scene } from "../../scene.ts";
+import Tag from "./Tag.astro";
+
+import "./story.css";
+import "./tag.css";
+
+const release = `git add --all
+git commit -m "Release"
+toetag tag
+git push --follow-tags`;
+
+const bumps = [
+  { bump: "patch", next: "0.0.2", hint: "a fix" },
+  { bump: "minor", next: "0.1.0", hint: "something new" },
+  { bump: "major", next: "1.0.0", hint: "the first stable version" },
+];
+---
+
+<div
+  class="story"
+  data-story
+  data-bump="patch"
+  data-step="0"
+  style={{
+    "--knot-x": String(scene.knotX),
+    "--knot-y": String(scene.knotY),
+    "--scene-ratio": String(scene.image.width / scene.image.height),
+  }}
+>
+  <div class="scene" data-scene>
+    <Image
+      src={scene.image}
+      alt="An engraving of a body on a black table. Two bare feet stand out from under a red sheet."
+      widths={[900, 1400, 2000]}
+      sizes="(width < 34rem) 190vw, (width < 60rem) 62rem, 88vw"
+      format="avif"
+      quality={60}
+      loading="eager"
+      fetchpriority="high"
+    />
+  </div>
+
+  <div class="rail">
+    <div class="hang" data-hang>
+      <svg class="string" aria-hidden="true" data-string>
+        <path></path>
+        <path></path>
+      </svg>
+      <Tag />
+    </div>
+  </div>
+
+  <section class="hero" data-step-mark="0">
+    <h1>Every change gets a tag.</h1>
+    <p class="lead">
+      Add a small file to each change of your Blood package. When you
+      release, <strong>Toetag</strong> picks the next version and writes the changelog.
+    </p>
+    <div class="actions">
+      <span class="holds-button">
+        <a class="button main" href="#install">Install Toetag</a>
+      </span>
+      <a class="link" href={docs()}>Read the docs</a>
+    </div>
+  </section>
+
+  <ol class="steps">
+    <li class="step">
+      <div data-step-mark="1">
+        <h2>Describe the change</h2>
+        <p>
+          Toetag asks how far the version goes up and what changed. It writes
+          the answers into a file. Commit it with your change.
+        </p>
+        <Command text="toetag add" />
+        <fieldset class="ask" disabled>
+          <legend>How far does the version of john_doe go up?</legend>
+          {
+            bumps.map(({ bump, next, hint }) => (
+              <label>
+                <input
+                  type="radio"
+                  name="bump"
+                  value={bump}
+                  data-version={next}
+                  checked={bump === "patch"}
+                />
+                <span class="bump">{bump}</span>
+                <span class="to">
+                  0.0.1 -&gt; {next}
+                  <span class="hint">, {hint}</span>
+                </span>
+              </label>
+            ))
+          }
+        </fieldset>
+      </div>
+    </li>
+    <li class="step">
+      <div data-step-mark="2">
+        <h2>Set the version</h2>
+        <p>
+          Toetag collects the waiting changes, takes the biggest bump and
+          writes <code>CHANGELOG.md</code>. The used files go away.
+        </p>
+        <Command text="toetag version" />
+        <pre class="output"><b>## <span data-next>0.0.2</span></b>
+
+### <span data-title>Patch</span> Changes
+
+- Stop dying on empty input.</pre>
+      </div>
+    </li>
+    <li class="step">
+      <div data-step-mark="3">
+        <h2>Tag the release</h2>
+        <p>
+          Commit the files, create the Git tag and push both. Toetag itself
+          never commits and never pushes.
+        </p>
+        <Command text={release} />
+        <pre class="output">created the tag v<span data-next>0.0.2</span></pre>
+      </div>
+    </li>
+  </ol>
+</div>
+
+<script>
+  import "./story.ts";
+</script>
