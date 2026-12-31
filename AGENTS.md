@@ -4,7 +4,7 @@ Read `.agents/skills/blood/SKILL.md` before you change Blood code.
 
 All files in `src/` have the namespace `toetag`, also those in its folders. Put a test next to the code that it tests: Blood does not find tests outside `src/`.
 
-If users can notice your change, add a file for it: `blood run toetag.main -- add --bump patch --message "What changed."` If they can't, run `blood run toetag.main -- add --empty`, because CI refuses a pull request without a new change file.
+If users can notice your change, add a file for it: `blood run toetag.main -- add --bump patch --message "What changed."` If they can't, add none.
 
 Do not edit the version or `CHANGELOG.md` by hand. `toetag version` writes them.
 

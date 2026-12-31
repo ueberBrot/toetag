@@ -5,7 +5,7 @@ const WORKFLOWS: str = ".github/workflows"
 const WORKFLOW: str = "$WORKFLOWS/release.yml"
 const ACTION: str = "ueberBrot/toetag"
 
-/// The README has the same text for `main`. Two jobs, so that a pull request gets no right to write.
+/// The README has the same text for `main`. Two jobs, so that a pull request gets no right to change files.
 const TEMPLATE: str = """
     name: Release
 
@@ -29,6 +29,7 @@ const TEMPLATE: str = """
         runs-on: ubuntu-24.04
         permissions:
           contents: read
+          pull-requests: write
         steps:
           - uses: <action>@<commit> # v<version>
 
@@ -182,7 +183,7 @@ priv fn steps_for(repo: Option<str>) -> Vec<str> {
     } else { ("the settings of the repo on GitHub, under Actions > General", "") }
     [
         "Open $place, select \"Allow GitHub Actions to create and approve pull requests\" and save. In an organization, an owner may have to allow it first.$command",
-        "Commit $WORKFLOW and push it. For a pull request, run toetag add --empty first and commit that file too.",
+        "Commit $WORKFLOW and push it.",
     ]
 }
 

@@ -107,6 +107,22 @@ def answer(method, path, query, body, state):
         release.update(body)
         publish(release)
         return 200, release
+    if path == f"{REPO}/issues/7/comments" and method == "POST":
+        state.setdefault("comments", []).append({"fullDatabaseId": str(number()), "viewerDidAuthor": True, **body})
+        return 201, {}
+    if found := re.fullmatch(f"{REPO}/issues/comments/(\\d+)", path):
+        comment = next(c for c in state["comments"] if c["fullDatabaseId"] == found[1])
+        assert comment["viewerDidAuthor"], "this comment is from somebody else"
+        if method == "DELETE":
+            state["comments"].remove(comment)
+            return 204, None
+        comment.update(body)
+        return 200, {}
+    if path == "/graphql" and "pullRequest" in body["query"]:
+        # One comment on each page.
+        comments, at = state.get("comments", []), int(body["variables"].get("endCursor") or 0)
+        page = {"nodes": comments[at : at + 1], "pageInfo": {"hasNextPage": at + 1 < len(comments), "endCursor": str(at + 1)}}
+        return 200, {"data": {"repository": {"pullRequest": {"comments": page}}}}
     if path == "/graphql":
         return 200, {"data": {"repository": {"ref": {"id": "x"} if git("tag", "--list", body["variables"]["tagName"].removeprefix("refs/tags/")) else None}}}
     return 404, {"message": f"the test does not know {method} {path}"}

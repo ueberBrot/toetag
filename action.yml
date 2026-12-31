@@ -5,8 +5,11 @@ branding:
   color: red
 inputs:
   token:
-    description: The token for the pull request, the tags and the releases. For a push, it needs the permissions `contents` and `pull-requests`, both with `write`.
+    description: The token for the pull requests, the tags and the releases. For a push, it needs the permissions `contents` and `pull-requests`, both with `write`. For a pull request, it needs `pull-requests` with `write` to comment.
     default: ${{ github.token }}
+  require-change-file:
+    description: With true, the check of a pull request fails if it has no change file. With false, the action only says so in a comment.
+    default: "false"
   release:
     description: With false, the action creates no release. The output `next` says if one is due, so that other jobs can build its files first.
     default: "true"
@@ -47,7 +50,9 @@ runs:
       env:
         CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
         PULL_REQUEST_AUTHOR: ${{ github.event.pull_request.user.login }}
+        PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
         INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_REQUIRE_CHANGE_FILE: ${{ inputs.require-change-file }}
         INPUT_RELEASE: ${{ inputs.release }}
         INPUT_FILES: ${{ inputs.files }}
         INPUT_VERSION_SCRIPT: ${{ inputs.version-script }}

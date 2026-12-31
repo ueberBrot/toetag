@@ -79,7 +79,7 @@ run() {
 	log=$(cd / && env GITHUB_EVENT_NAME="$event" GITHUB_WORKSPACE="$temp/clone" GITHUB_REPOSITORY=me/demo GITHUB_REF_NAME=main \
 		GITHUB_REF_TYPE=branch GITHUB_BASE_REF=main GITHUB_ACTION_PATH="$root" GITHUB_OUTPUT="$temp/output" RUNNER_TEMP="$temp/runner" \
 		INPUT_TOKEN=secret INPUT_RELEASE=true INPUT_FILES='' INPUT_VERSION_SCRIPT='' INPUT_PROGRAM="$real" CHECKOUT_RESULT=success \
-		GITHUB_SERVER_URL=https://github.com PULL_REQUEST_AUTHOR=me "$@" "$root/action.sh" 2>&1) || code=$?
+		GITHUB_SERVER_URL=https://github.com PULL_REQUEST_AUTHOR=me PULL_REQUEST_NUMBER=7 INPUT_REQUIRE_CHANGE_FILE=false "$@" "$root/action.sh" 2>&1) || code=$?
 	out=$(tr '\n' ' ' <"$temp/output")
 	left=$(ls -A "$temp/runner")
 	[ -z "$left" ] || check 'nothing is left' "$left" ''
@@ -297,14 +297,30 @@ pull_requests() {
 	(cd "$temp/work" && git checkout --quiet -b work && echo x >x && push x)
 	# This tag has the changes already.
 	repo tag origin/main work
-	run pull_request INPUT_TOKEN=
-	check 'a change without a change file fails' "$code" 1
-	has 'and says what to do' "$log" 'changes since origin/main, but no new file in .toetag/; run toetag add'
 	run pull_request INPUT_TOKEN= 'PULL_REQUEST_AUTHOR=dependabot[bot]'
-	check 'Dependabot needs none' "$code" 0
+	check 'Dependabot needs none' "$code $(wc -l <"$temp/state.log" | tr -d ' ')" '0 0'
+	# Somebody else copied the text.
+	jq -n '{pulls: [], releases: [], next: 2, comments: [{fullDatabaseId: "1", viewerDidAuthor: false, body: "<!-- toetag: no change file -->"}, {fullDatabaseId: "2", viewerDidAuthor: true, body: "x"}]}' >"$temp/state"
+	run pull_request
+	check 'without a change file, it passes with a comment' "$code $(state '.comments | length')" '0 3'
+	has 'which says what to do' "$(state '.comments[2].body')" 'If they can'\''t, you can merge it as it is.'
+	has 'and with a notice' "$log" '::notice title=No change file::'
+	run pull_request INPUT_REQUIRE_CHANGE_FILE=true
+	check 'it fails if the repo wants that' "$code $(state '.comments | length')" '1 3'
+	has 'and changes the comment' "$(state '.comments[2].body')" 'run `toetag add --empty`'
+	echo 'POST /graphql 403' >"$temp/state.fail"
+	run pull_request
+	check 'no right to comment does not stop it' "$code" 0
+	has 'but the log says why' "$log" 'the job needs the permission "pull-requests: write"'
+	(cd "$temp/work" && change a demo wrong x && push x)
+	run pull_request
+	check 'a change file that is not valid always fails' "$code" 1
 	(cd "$temp/work" && change a demo patch x && push x)
-	run pull_request INPUT_TOKEN=
-	check 'with one, it passes' "$code $(wc -l <"$temp/state.log" | tr -d ' ')" '0 0'
+	run pull_request
+	check 'with a change file, the comment goes away' "$code $(state '[.comments[].fullDatabaseId] | join(" ")')" '0 1 2'
+	: >"$temp/state.log"
+	run pull_request INPUT_REQUIRE_CHANGE_FILE=true
+	check 'then nothing changes on GitHub' "$code $(sort -u "$temp/state.log")" '0 POST /graphql'
 }
 
 other_files() {

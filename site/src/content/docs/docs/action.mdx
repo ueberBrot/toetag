@@ -9,7 +9,7 @@ The action checks your pull requests and makes the releases.
 
 <Branches />
 
-It does not check the pull requests of Dependabot.
+It does not check the pull requests of Dependabot. In a pull request from a fork, GitHub does not let it write a comment, so you find the notice in the summary of the workflow.
 
 ## Set it up
 
@@ -21,9 +21,22 @@ It does not check the pull requests of Dependabot.
 
 2. Let GitHub Actions create pull requests. In your repo on GitHub, open Settings > Actions > General, select "Allow GitHub Actions to create and approve pull requests" and save. `toetag init` prints the link, and a command that does the same.
 
-3. Commit the file and push it. If you do that in a pull request, run `toetag add --empty` first and commit that file too.
+3. Commit the file and push it.
 
 Does `CHANGELOG.md` already have a section for the current version, but there is no tag and no GitHub release? Then the first run creates both, unless a change waits for the next release.
+
+## Require a change file
+
+By default, you can merge a pull request without a change file. If you want the check to fail instead, set `require-change-file` in the job `check`:
+
+```yaml
+    steps:
+      - uses: ueberBrot/toetag@<commit> # v<version>
+        with:
+          require-change-file: true
+```
+
+Then a change that users can't notice needs an empty change file: `toetag add --empty`.
 
 ## Make a release
 
@@ -63,6 +76,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      pull-requests: write
     steps:
       - uses: ueberBrot/toetag@<commit> # v<version>
 
@@ -83,7 +97,8 @@ jobs:
 | --- | --- |
 | `files` | Adds files to the GitHub release: one path or pattern in each line. The release becomes public when all files are there. It works only if the release has a single tag |
 | `release` | With `false`, the action creates no release. The output `next` says if one is due, so that other jobs can build its files first |
-| `token` | The token for the pull request, the tags and the releases |
+| `require-change-file` | With `true`, the check fails if a pull request has no change file. By default, the action only writes a comment |
+| `token` | The token for the pull requests, the tags and the releases |
 | `version-script` | Shell commands that run after `toetag version`, for example to change the version in other files |
 | `program` | The path of a `toetag` program to use instead of the released one |
 
