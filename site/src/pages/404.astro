@@ -67,24 +67,19 @@ import { docs, home } from "../links.ts";
     height: auto;
     translate: 0 -50%;
   }
+  /* The table is above the text. */
   @media (width < 60rem) {
     .missing {
+      --wide: min(200vw, 64rem, 120svh);
       align-items: end;
       min-height: 80svh;
+      padding-top: calc(var(--wide) * 0.41 + 1rem);
     }
     img {
-      top: 24%;
-      right: -48vw;
-      width: 200vw;
-    }
-  }
-  @media (40rem <= width < 60rem) {
-    .missing {
-      min-height: max(80svh, 34rem);
-    }
-    img {
-      right: -15vw;
-      width: 125vw;
+      top: calc(var(--wide) * -0.06);
+      right: calc(var(--wide) * -0.24);
+      width: var(--wide);
+      translate: none;
     }
   }
   /* In a low window, the table is beside the text again. */
@@ -92,11 +87,13 @@ import { docs, home } from "../links.ts";
     .missing {
       align-items: center;
       min-height: 44vw;
+      padding-top: 2rem;
     }
     img {
       top: 50%;
       right: -14%;
       width: 100vw;
+      translate: 0 -50%;
     }
   }
 </style>

@@ -4,7 +4,7 @@ interface Props {
 }
 const { text } = Astro.props;
 // A long address breaks after a slash, and a flag does not break.
-const parts = text.split(/(?<=\/)(?!\/)|(?<= )(?=-)|(?<= -\S*)(?= )/);
+const parts = text.split(/(?<=\/)(?!\/)|(?<=\s)(?=-)|(?<=\s-\S*)(?=\s)/);
 ---
 
 <div class="command">
