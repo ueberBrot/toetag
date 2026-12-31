@@ -36,7 +36,7 @@ If a run stops, run it again. It creates only what is missing.
 
 ## The workflow
 
-This is `.github/workflows/release.yml`. `toetag init` fills in the commit and the version of your `toetag`.
+This is `.github/workflows/release.yml`. `toetag init` fills in your default branch, and the commit and the version of your `toetag`.
 
 ```yaml
 name: Release

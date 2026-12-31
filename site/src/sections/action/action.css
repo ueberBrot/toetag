@@ -18,6 +18,8 @@
 .line {
   position: relative;
   margin: 3.5rem calc(-1 * var(--gutter)) 0;
+  --lean: 5deg;
+  --lean-back: -4deg;
 }
 .line .thread {
   position: absolute;
@@ -127,10 +129,10 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .line li {
-    rotate: 5deg;
+    rotate: var(--lean);
   }
   .line li:nth-child(2) {
-    rotate: -4deg;
+    rotate: var(--lean-back);
   }
   .line .seen li {
     rotate: 0deg;
@@ -173,6 +175,9 @@
   /* On a phone, the tags hang below each other on one string. */
   .line {
     margin-inline: 0;
+    /* The wider a tag is, the less it leans. So it does not touch the next one. */
+    --lean: atan2(1rem, 100vw);
+    --lean-back: atan2(-0.75rem, 100vw);
   }
   .line .thread {
     display: none;

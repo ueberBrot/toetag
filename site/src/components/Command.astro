@@ -3,12 +3,12 @@ interface Props {
   text: string;
 }
 const { text } = Astro.props;
-// A long address breaks after a slash.
-const parts = text.split(/(?<=\/)(?!\/)/);
+// A long address breaks after a slash, and a flag does not break.
+const parts = text.split(/(?<=\/)(?!\/)|(?<= )(?=-)|(?<= -\S*)(?= )/);
 ---
 
 <div class="command">
-  <pre><code>{parts.map((part) => <>{part}<wbr /></>)}</code></pre>
+  <pre><code>{parts.map((part) => part.startsWith("-") ? <span class="flag">{part}</span> : <>{part}<wbr /></>)}</code></pre>
   <button type="button" data-copy={text} aria-label={`Copy: ${text}`}>
     <span aria-live="polite">Copy</span>
   </button>

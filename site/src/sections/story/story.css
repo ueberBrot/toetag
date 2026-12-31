@@ -2,7 +2,8 @@
   /* On the foot, the tag is small. Beside the steps, it is this much larger. */
   --tag-width: clamp(8rem, min(10.6vw, 17svh), 12rem);
   --tag-growth: 1.65;
-  --toe-x: calc(50% + min(4.5vw, 5.5rem));
+  /* This far to the right, the tag does not swing into the text. */
+  --toe-x: calc(50% + 5rem);
   --scene-width: min(88vw, 106rem);
   /* In a wide and low window, the sheet stays below the links at the top. */
   --toe-y: max(clamp(9.5rem, 23svh, 16rem), var(--scene-width) * 0.145);

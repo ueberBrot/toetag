@@ -28,6 +28,7 @@
   padding: 0 1.2rem;
   color: var(--bone-dim);
   font-weight: 600;
+  text-align: center;
   cursor: pointer;
   border-radius: 0.3rem;
   transition:
@@ -72,7 +73,7 @@
   padding: 1.25rem;
   background:
     linear-gradient(176deg, rgb(239 233 219 / 7%), transparent 34%),
-    linear-gradient(100deg, #14141a, #1f1f27 42%, #121217 78%);
+    linear-gradient(100deg, #151315, #201d1f 42%, #131112 78%);
   border-radius: 0.3rem;
   box-shadow:
     inset 0 1px 0 rgb(239 233 219 / 16%),
@@ -91,7 +92,7 @@
   background: var(--paper);
   border-radius: 0.15rem;
   box-shadow:
-    0 0 0 0.28rem #0a0a0e,
+    0 0 0 0.28rem #0a090a,
     0 0 0 0.34rem var(--line);
 }
 .label strong {
@@ -115,7 +116,7 @@
   justify-self: center;
   width: 38%;
   height: 0.95rem;
-  background: linear-gradient(#4a4751, #26252d 50%, #131318);
+  background: linear-gradient(#474240, #282425 50%, #141213);
   border-radius: 0.5rem;
   box-shadow: 0 0.5rem 0.7rem rgb(0 0 0 / 45%);
 }
@@ -142,6 +143,9 @@
   }
 }
 @media (width < 34rem) {
+  .workspaces fieldset label {
+    padding-inline: 0.8rem;
+  }
   .wall {
     gap: 0.5rem;
     padding: 0.5rem;
