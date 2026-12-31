@@ -51,7 +51,7 @@ Fix the crash on empty input.
 
 ## Changes without a release
 
-Some changes need no release, such as a fix in the tests. For these, add an empty change file:
+Some changes need no release, such as a fix in the tests. If your repo [requires a change file](/toetag/docs/action/#require-a-change-file) for each pull request, add an empty one for these:
 
 ```sh
 toetag add --empty
@@ -65,4 +65,4 @@ This command fails if your branch has changes outside `.toetag/` since `main`, b
 toetag status --since main
 ```
 
-The [GitHub action](/toetag/docs/action/) does this for each pull request.
+The [GitHub action](/toetag/docs/action/) looks at each pull request in the same way.

@@ -209,8 +209,55 @@ check_pull_request() {
 		say 'a pull request of Dependabot needs no change file'
 		return
 	fi
+	local answer text
 	# With only `origin/`, a tag of that name would win.
-	"$program" status --since "refs/remotes/origin/$GITHUB_BASE_REF"
+	if answer=$("$program" status --since "refs/remotes/origin/$GITHUB_BASE_REF" 2>&1); then
+		printf '%s\n' "$answer"
+		comment ''
+		return
+	fi
+	printf '%s\n' "$answer" >&2
+	# All other errors, such as a change file that is not valid, always stop the check.
+	[[ $answer == *', but no new file in .toetag/; '* ]] || exit 1
+	# shellcheck disable=SC2016 # The backticks are Markdown.
+	if [ "$INPUT_REQUIRE_CHANGE_FILE" = true ]; then
+		text='**This pull request needs a change file.** If users can notice the change, run `toetag add`. If they can'\''t, run `toetag add --empty`. Then commit the new file.'
+	else
+		text='**This pull request has no change file.** If users can notice the change, run `toetag add` and commit the new file. If they can'\''t, you can merge it as it is.'
+	fi
+	comment "$text
+
+[What is a change file?](https://ueberbrot.github.io/toetag/docs/changes/)"
+	[ "$INPUT_REQUIRE_CHANGE_FILE" != true ] || exit 1
+	printf '::notice title=No change file::If users can notice the change, run toetag add and commit the new file.\n'
+}
+
+# Has only one comment with the text `$1` in the pull request, or none if it is empty. This never stops the check,
+# because GitHub gives no right to write to the workflow of a pull request from a fork.
+comment() {
+	write_comment "$1" 2>"$temp/error" ||
+		say "the action could not update its comment: $(cat "$temp/error"); the job needs the permission \"pull-requests: write\", which GitHub does not give to a pull request from a fork"
+}
+
+write_comment() {
+	local mark='<!-- toetag: no change file -->' query old id
+	# shellcheck disable=SC2016 # The names with a dollar are for GitHub.
+	query='query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+		repository(owner: $owner, name: $name) { pullRequest(number: $number) { comments(first: 100, after: $endCursor) {
+			nodes { fullDatabaseId viewerDidAuthor body }
+			pageInfo { hasNextPage endCursor }
+		} } }
+	}'
+	# Somebody else can have the mark in a comment, too.
+	old=$(github api graphql --paginate -f "query=$query" -f "owner=${GITHUB_REPOSITORY%%/*}" -f "name=${GITHUB_REPOSITORY#*/}" -F "number=$PULL_REQUEST_NUMBER" \
+		--jq ".data.repository.pullRequest.comments.nodes[] | select(.viewerDidAuthor and (.body | startswith(\"$mark\"))) | .fullDatabaseId") || return 1
+	if [ -z "$1" ]; then
+		for id in $old; do github api -X DELETE "$repo/issues/comments/$id" --silent || return 1; done
+	elif [ -n "$old" ]; then
+		github api -X PATCH "$repo/issues/comments/${old%%$'\n'*}" -f "body=$mark"$'\n'"$1" --silent
+	else
+		github api "$repo/issues/$PULL_REQUEST_NUMBER/comments" -f "body=$mark"$'\n'"$1" --silent
+	fi
 }
 
 release() {
