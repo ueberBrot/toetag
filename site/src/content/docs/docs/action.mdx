@@ -38,6 +38,8 @@ By default, you can merge a pull request without a change file. If you want the 
 
 Then a change that users can't notice needs an empty change file: `toetag add --empty`.
 
+A check that fails does not stop a merge by itself. For that, open Settings > Rules in your repo and require the check "Look for a change file" for your default branch.
+
 ## Make a release
 
 Merge the release pull request when the workflow for its newest commit is done.
