@@ -128,3 +128,13 @@ jobs:
             ${{ runner.temp }}/release/toetag-*.tar.gz
             ${{ runner.temp }}/release/SHA256SUMS.txt
             ${{ runner.temp }}/release/install.sh
+
+  # Only after a release, so that the site never describes something that nobody can install yet.
+  website:
+    name: Website
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/website.yml

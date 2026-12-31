@@ -1,22 +1,20 @@
 name: Website
 
+# A pull request only builds the site. To deploy it, start this by hand on `main`. The release workflow does it, too,
+# after a release.
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/website.yml"
-      - "site/**"
   pull_request:
     paths:
       - ".github/workflows/website.yml"
       - "site/**"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: website-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
